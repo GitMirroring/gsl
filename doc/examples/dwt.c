@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <math.h>
 #include <gsl/gsl_sort.h>
 #include <gsl/gsl_wavelet.h>
@@ -6,7 +7,6 @@
 int
 main (int argc, char **argv)
 {
-  (void)(argc); /* avoid unused parameter warning */
   int i, n = 256, nc = 20;
   double *orig_data = malloc (n * sizeof (double));
   double *data = malloc (n * sizeof (double));
@@ -17,13 +17,19 @@ main (int argc, char **argv)
   gsl_wavelet *w;
   gsl_wavelet_workspace *work;
 
+  (void)(argc); /* avoid unused parameter warning */
+
   w = gsl_wavelet_alloc (gsl_wavelet_daubechies, 4);
   work = gsl_wavelet_workspace_alloc (n);
 
   f = fopen (argv[1], "r");
   for (i = 0; i < n; i++)
     {
-      fscanf (f, "%lg", &orig_data[i]);
+      if (fscanf (f, "%lg", &orig_data[i]) != 1)
+        {
+          fprintf (stderr, "error reading %s\n", argv[1]);
+          return EXIT_FAILURE;
+        }
       data[i] = orig_data[i];
     }
   fclose (f);
