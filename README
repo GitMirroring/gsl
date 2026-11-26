@@ -28,8 +28,19 @@ Installation
 GSL follows the standard GNU installation procedure.  Please consult
 the INSTALL file in this distribution for more detailed instructions.
 
-For information about specific platforms and compilers see the
-"Compilation Notes" section in the INSTALL file.
+GSL requires IEEE floating-point arithmetic.  Do not compile it with
+"fast math" options (-ffast-math, -Ofast, or -fp-model=fast with the
+Intel compilers): these let the compiler reorder arithmetic, ignore
+rounding, and assume that infinities and NaNs never occur, and then many
+GSL functions return wrong results (about a third of the test programs
+fail or crash).  Some compilers, such as Intel's icx, use fast math by
+default; configure detects this and adds the flag for precise IEEE
+arithmetic (-fp-model=precise).  If fast math is requested in CFLAGS,
+configure warns instead.
+
+On 32-bit x86, configure uses SSE2 for double arithmetic instead of the
+x87 unit, whose extended precision makes some special functions
+inaccurate (--disable-sse2-math for processors without SSE2).
 
 More information about GSL
 ==========================
@@ -53,8 +64,7 @@ GSL website above (thanks to Daisuke TOMINAGA).
 Reporting Bugs
 ==============
 
-A list of known bugs can be found in the BUGS file.  Details of
-compilation problems can be found in the INSTALL file.
+A list of known bugs can be found in the BUGS file.
 
 If you find a bug which is not listed in these files please report it
 to bug-gsl@gnu.org.

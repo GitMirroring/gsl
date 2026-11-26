@@ -163,6 +163,64 @@ if test "$gsl_cv_x87_math" = yes ; then
   fi
 fi
 
+dnl GSL needs IEEE arithmetic: "fast" floating-point math, which lets the
+dnl compiler reassociate and drop rounding corrections such as
+dnl ((1+x)-1)-x, breaks compensated computations.  Intel's icx enables it
+dnl by default; then use precise mode.  If the user asked for it in
+dnl CFLAGS (-ffast-math, -Ofast, -fp-model=fast), only warn.
+m4_define([GSL_FAST_MATH_TEST], [AC_LANG_SOURCE([[
+#ifdef __FAST_MATH__
+#error fast math
+#endif
+int main (void)
+{
+   volatile double v = 1.0e-20;
+   double x = v, u = 1.0 + x;
+   return ((u - 1.0) - x) == 0.0;    /* nonzero if the correction is lost */
+}]])])
+
+AC_CACHE_CHECK([whether the compiler uses fast floating-point math], [gsl_cv_fast_math],
+  [AC_RUN_IFELSE([GSL_FAST_MATH_TEST], [gsl_cv_fast_math=no], [gsl_cv_fast_math=yes],
+    [AC_COMPILE_IFELSE([GSL_FAST_MATH_TEST], [gsl_cv_fast_math=no], [gsl_cv_fast_math=yes])])])
+
+gsl_fast_math_warning=
+if test "$gsl_cv_fast_math" = yes ; then
+  case " $CFLAGS " in
+    *fast*)
+      gsl_fast_math_warning="CFLAGS enable fast floating-point math ($CFLAGS)" ;;
+    *)
+      gsl_fast_math_fixed=no
+      for gsl_flag in -fp-model=precise -ffp-model=precise ; do
+        gsl_save_CFLAGS=$CFLAGS
+        CFLAGS="$CFLAGS $gsl_flag"
+        AC_MSG_CHECKING([whether $gsl_flag turns off fast math])
+        AC_RUN_IFELSE([GSL_FAST_MATH_TEST], [gsl_fast_math_fixed=yes], [],
+          [AC_COMPILE_IFELSE([GSL_FAST_MATH_TEST], [gsl_fast_math_fixed=yes])])
+        AC_MSG_RESULT([$gsl_fast_math_fixed])
+        if test "$gsl_fast_math_fixed" = yes ; then
+          AC_MSG_NOTICE([$CC uses fast floating-point math by default; using $gsl_flag])
+          break
+        fi
+        CFLAGS=$gsl_save_CFLAGS
+      done
+      if test "$gsl_fast_math_fixed" != yes ; then
+        gsl_fast_math_warning="$CC uses fast floating-point math and no flag to turn it off was found"
+      fi ;;
+  esac
+fi
+
+dnl the warning is repeated at the end of configure, where it is seen
+AC_DEFUN([GSL_FAST_MATH_WARN],
+[if test -n "$gsl_fast_math_warning" ; then
+  AC_MSG_WARN([$gsl_fast_math_warning.
+    GSL requires IEEE floating-point arithmetic.  With fast math
+    (-ffast-math, -Ofast, -fp-model=fast), many GSL functions return
+    wrong results, NaN and infinity checks are removed, and about a third
+    of the test programs fail or crash.  Remove the option, or add
+    -fno-fast-math (-fp-model=precise for Intel compilers); see README.])
+fi])
+GSL_FAST_MATH_WARN
+
 GSL_CFLAGS="-I$includedir"
 GSL_LIBS="-L$libdir -lgsl"
 dnl macro from libtool - can be replaced with LT_LIB_M when we require libtool 2
@@ -748,3 +806,5 @@ wavelet/Makefile             \
 ])
 
 AC_OUTPUT
+
+GSL_FAST_MATH_WARN
