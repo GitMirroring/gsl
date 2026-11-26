@@ -507,12 +507,12 @@ FUNCTION (test, scale) (const size_t M, const size_t N, const int sptype,
          contraction), and the sums may cancel: compare with the size of
          the terms, in the precision of the type */
       gsl_test_abs(GSL_REAL(bij), GSL_REAL(cij),
-                   4.0 * BASE_EPSILON * (fabs (GSL_REAL(aij)*GSL_REAL(xj)) + fabs (GSL_IMAG(aij)*GSL_IMAG(xj))),
+                   4.0 * BASE_EPSILON * (ABS (GSL_REAL(aij)*GSL_REAL(xj)) + ABS (GSL_IMAG(aij)*GSL_IMAG(xj))),
                    NAME (gsl_spmatrix) "_scale_columns[%zu,%zu](%s) real",
                    M, N, FUNCTION (gsl_spmatrix, type) (B));
 
       gsl_test_abs(GSL_IMAG(bij), GSL_IMAG(cij),
-                   4.0 * BASE_EPSILON * (fabs (GSL_IMAG(aij)*GSL_REAL(xj)) + fabs (GSL_REAL(aij)*GSL_IMAG(xj))),
+                   4.0 * BASE_EPSILON * (ABS (GSL_IMAG(aij)*GSL_REAL(xj)) + ABS (GSL_REAL(aij)*GSL_IMAG(xj))),
                    NAME (gsl_spmatrix) "_scale_columns[%zu,%zu](%s) imag",
                    M, N, FUNCTION (gsl_spmatrix, type) (B));
     }
@@ -545,12 +545,12 @@ FUNCTION (test, scale) (const size_t M, const size_t N, const int sptype,
          contraction), and the sums may cancel: compare with the size of
          the terms, in the precision of the type */
       gsl_test_abs(GSL_REAL(bij), GSL_REAL(cij),
-                   4.0 * BASE_EPSILON * (fabs (GSL_REAL(aij)*GSL_REAL(xi)) + fabs (GSL_IMAG(aij)*GSL_IMAG(xi))),
+                   4.0 * BASE_EPSILON * (ABS (GSL_REAL(aij)*GSL_REAL(xi)) + ABS (GSL_IMAG(aij)*GSL_IMAG(xi))),
                    NAME (gsl_spmatrix) "_scale_rows[%zu,%zu](%s) real",
                    M, N, FUNCTION (gsl_spmatrix, type) (B));
 
       gsl_test_abs(GSL_IMAG(bij), GSL_IMAG(cij),
-                   4.0 * BASE_EPSILON * (fabs (GSL_IMAG(aij)*GSL_REAL(xi)) + fabs (GSL_REAL(aij)*GSL_IMAG(xi))),
+                   4.0 * BASE_EPSILON * (ABS (GSL_IMAG(aij)*GSL_REAL(xi)) + ABS (GSL_REAL(aij)*GSL_IMAG(xi))),
                    NAME (gsl_spmatrix) "_scale_rows[%zu,%zu](%s) imag",
                    M, N, FUNCTION (gsl_spmatrix, type) (B));
     }
