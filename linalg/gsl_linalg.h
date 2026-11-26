@@ -119,6 +119,8 @@ int gsl_linalg_householder_right(const double tau,
 int gsl_linalg_householder_hm1 (double tau, 
                                 gsl_matrix * A);
 
+#ifndef GSL_DISABLE_DEPRECATED
+/* deprecated: use gsl_linalg_complex_householder_left() */
 int gsl_linalg_complex_householder_hm (gsl_complex tau, 
                                        const gsl_vector_complex * v, 
                                        gsl_matrix_complex * A);
@@ -126,6 +128,7 @@ int gsl_linalg_complex_householder_hm (gsl_complex tau,
 int gsl_linalg_complex_householder_mh (gsl_complex tau,
                                        const gsl_vector_complex * v,
                                        gsl_matrix_complex * A);
+#endif /* !GSL_DISABLE_DEPRECATED */
 
 int gsl_linalg_complex_householder_hv (gsl_complex tau, 
                                        const gsl_vector_complex * v, 
@@ -904,18 +907,24 @@ int gsl_linalg_balance_columns (gsl_matrix * A, gsl_vector * D);
 /* condition estimation */
 
 int gsl_linalg_tri_rcond(CBLAS_UPLO_t Uplo, const gsl_matrix * A, double * rcond, gsl_vector * work);
+#ifndef GSL_DISABLE_DEPRECATED
+/* deprecated: use gsl_linalg_tri_rcond() */
 int gsl_linalg_tri_upper_rcond(const gsl_matrix * A, double * rcond, gsl_vector * work);
 int gsl_linalg_tri_lower_rcond(const gsl_matrix * A, double * rcond, gsl_vector * work);
+#endif /* !GSL_DISABLE_DEPRECATED */
 int gsl_linalg_invnorm1(const size_t N,
                         int (* Ainvx)(CBLAS_TRANSPOSE_t TransA, gsl_vector * x, void * params),
                         void * params, double * Ainvnorm, gsl_vector * work);
 
 /* triangular matrices */
 
+#ifndef GSL_DISABLE_DEPRECATED
+/* deprecated: use gsl_linalg_tri_invert() */
 int gsl_linalg_tri_upper_invert(gsl_matrix * T);
 int gsl_linalg_tri_lower_invert(gsl_matrix * T);
 int gsl_linalg_tri_upper_unit_invert(gsl_matrix * T);
 int gsl_linalg_tri_lower_unit_invert(gsl_matrix * T);
+#endif /* !GSL_DISABLE_DEPRECATED */
 
 int gsl_linalg_tri_invert(CBLAS_UPLO_t Uplo, CBLAS_DIAG_t Diag, gsl_matrix * T);
 int gsl_linalg_complex_tri_invert(CBLAS_UPLO_t Uplo, CBLAS_DIAG_t Diag, gsl_matrix_complex * T);

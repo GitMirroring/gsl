@@ -14,6 +14,10 @@ X.Y below is the new version, e.g. 2.9; the git tag is release-X-Y.
   Sphinx with the RTD theme:    pip install -U Sphinx sphinx_rtd_theme
   LaTeX with latexmk (PDF manual), makeinfo (info manual)
   valgrind, abidiff (Debian/Ubuntu package abigail-tools)
+  For the musl build:           musl-tools (musl-gcc)
+  For the Intel build:          the oneAPI compiler icx, from Intel's apt
+    repository (https://apt.repos.intel.com/oneapi, package
+    intel-oneapi-compiler-dpcpp-cpp); see step 3 for its environment
   For the 32-bit x86 build:     gcc-i686-linux-gnu
   For the QEMU runs:            qemu-user-static and the cross compilers
     gcc-aarch64-linux-gnu gcc-powerpc64le-linux-gnu gcc-powerpc64-linux-gnu
@@ -69,7 +73,12 @@ its summary; a release needs all of them to have run.
 3. Run the pre-release checks
 ----------------------------------------------------------------------
 
+    source /opt/intel/oneapi/setvars.sh
     scripts/prerelease.py -j8 --nice 10 --workdir ~/gsl-prerelease
+
+setvars.sh (bash) puts icx on the PATH and Intel's runtime libraries on
+LD_LIBRARY_PATH for the build:icx check; source it in the same shell
+first, or build:icx is skipped ("icx not found").
 
 Run it from a normal terminal: the 32-bit x86 tests run 32-bit
 programs.  A full run takes a few hours.
@@ -92,6 +101,10 @@ tree in the work directory; the working tree is not touched.  Results:
 What it covers (see the comment at the top of the script):
 
   - exported symbols prefixed with gsl_/GSL_ (cblas_ in libgslcblas)
+  - no direct ldexp/frexp calls in the library (gsl_ldexp/gsl_frexp
+    choose the system function or the fallback)
+  - deprecated functions declared and defined under the same
+    #ifndef GSL_DISABLE_DEPRECATED
   - config.h used by the library sources and not by installed headers
   - all installed headers compiled together (C and C++) and each one on
     its own (C89 -pedantic, C99 with HAVE_INLINE, C11 after <complex.h>,
@@ -100,8 +113,10 @@ What it covers (see the comment at the top of the script):
     autoreconf -W all
   - make check with: default flags; strict C89; CC=c99; -std=c2x; the
     library fallbacks for the C99 math functions; -O3 with FMA
-    contraction; 32-bit x86; HAVE_INLINE undefined; ASan and UBSan;
-    clang and icc if installed; GSL_DISABLE_DEPRECATED (library build)
+    contraction; 32-bit x86; HAVE_INLINE undefined;
+    GSL_DISABLE_DEPRECATED; -funsigned-char; ASan and UBSan; musl libc;
+    clang and icx if installed (icx with no flags: configure must detect
+    its default fast math and add -fp-model=precise)
   - make check with GSL_TEST_VERBOSE=1
   - the example programs and their documented output
     (scripts/test_examples.py)
@@ -111,14 +126,16 @@ What it covers (see the comment at the top of the script):
   - make dist, unpack, build the library and the tests under a virtual
     memory limit (--ulimit-kb, default 256 MB; HACKING's 64 MB is too
     small for current GCC), make check (--test-ulimit-kb)
-  - the HTML, PDF and info manuals build without warnings
+  - the HTML, PDF and info manuals build without warnings, from the
+    unpacked distribution tarball (so files missing from the doc/
+    Makefile.am lists are found)
   - libgsl and libgslcblas interfaces versus the previous release tag,
     and the libtool version numbers
   - every test program under QEMU for aarch64, ppc64le, ppc64, sparc64,
     32-bit ARM, riscv64, s390x, mips64el and i686 (big endian, unsigned
     char, long double = double, ...)
 
-A release needs a run with no FAIL and no SKIP other than clang/icc.
+A release needs a run with no FAIL and no SKIP other than clang/icx.
 Review every WARN.  Known, accepted warnings at 2.9: config-h (inline.c
 files, sincos_pi.c, integration/*.c, cblas without config.h), the
 compiler warnings of the strict C89 build, autoreconf's warning about

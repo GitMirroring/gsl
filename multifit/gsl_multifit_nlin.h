@@ -204,8 +204,11 @@ int gsl_multifit_fdfsolver_dif_df(const gsl_vector *x,
                                   const gsl_vector *wts,
                                   gsl_multifit_function_fdf *fdf,
                                   const gsl_vector *f, gsl_matrix *J);
+#ifndef GSL_DISABLE_DEPRECATED
+/* deprecated: use gsl_multifit_fdfsolver_dif_df() */
 int gsl_multifit_fdfsolver_dif_fdf(const gsl_vector *x, gsl_multifit_function_fdf *fdf,
                                    gsl_vector *f, gsl_matrix *J);
+#endif /* !GSL_DISABLE_DEPRECATED */
 
 typedef struct
 {

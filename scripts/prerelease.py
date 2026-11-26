@@ -10,7 +10,8 @@ working tree is never configured, modified or built.
 Checks (see --list):
 
   static      exported symbols prefixed with gsl_/GSL_ (cblas_ for CBLAS);
-              no direct ldexp/frexp calls in the library; config.h use in sources and installed headers; all headers
+              no direct ldexp/frexp calls in the library; deprecated
+              functions declared and defined under the same guard; config.h use in sources and installed headers; all headers
               compiled together (C, C++) and each header on its own (C89
               -pedantic, C99 with HAVE_INLINE, C11 after <complex.h>, C++);
               version numbers consistent (configure.ac, NEWS, doc/conf.py);
@@ -19,7 +20,8 @@ Checks (see --list):
               math fallbacks), strict C99, C2x, the fallbacks with a C99
               compiler, -O3 with FMA contraction, 32-bit x86, without
               HAVE_INLINE, with GSL_DISABLE_DEPRECATED, ASan+UBSan, and
-              clang/icc/musl if present; implicit declarations are failures
+              clang/icx/musl if present; -funsigned-char; implicit
+              declarations are failures
   dynamic     GSL_TEST_VERBOSE=1 make check; example programs
               (scripts/test_examples.py); valgrind memcheck of every test
               program (static build, so that the test programs are not
@@ -255,8 +257,8 @@ BUILDS = {
                        "(configure selects SSE2 arithmetic instead of x87)",
                        ["--host=i686-linux-gnu", "--disable-shared", "CC=i686-linux-gnu-gcc -static"], None, True),
     "no-inline":      ("HAVE_INLINE undefined in config.h", [], {"HAVE_INLINE": None, "HAVE_C99_INLINE": None}, True),
-    "disable-deprecated": ("GSL_DISABLE_DEPRECATED defined in config.h (library only: the tests "
-                           "exercise deprecated functions)", [], {"GSL_DISABLE_DEPRECATED": "1"}, False),
+    "disable-deprecated": ("GSL_DISABLE_DEPRECATED defined in config.h (HACKING: make check must "
+                           "pass; tests of deprecated functions are guarded)", [], {"GSL_DISABLE_DEPRECATED": "1"}, True),
     "sanitize":       ("AddressSanitizer + UndefinedBehaviorSanitizer",
                        ["--disable-shared",
                         "CFLAGS=-g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined",
@@ -266,7 +268,11 @@ BUILDS = {
     # BSDs', so this catches dependence on glibc's accuracy (e.g. lgamma)
     "musl":           ("musl libc: CC=\"musl-gcc -static\", run natively",
                        ["--disable-shared", "CC=musl-gcc -static"], None, True),
-    "icc":            ("CC=icc -fp-model precise", ["CC=icc", "CFLAGS=-g -O2 -Wall -fp-model precise"], None, True),
+    # HACKING: char is unsigned by default on ARM and PowerPC
+    "unsigned-char":  ("CFLAGS=\"-g -O2 -funsigned-char\"", ["CFLAGS=-g -O2 -funsigned-char"], None, True),
+    # Intel oneAPI icx (the classic icc is discontinued): no flags, since
+    # icx defaults to fast math and configure must switch to -fp-model=precise
+    "icx":            ("CC=icx (configure must detect its default fast math)", ["CC=icx"], None, True),
 }
 
 _I686 = None
@@ -294,7 +300,7 @@ def build_available(name):
         return "not an x86 machine"
     if name == "x86-32" and not i686_works():
         return "i686-linux-gnu-gcc not found, or a static 32-bit program does not run"
-    need = {"c99": "c99", "clang": "clang", "icc": "icc", "musl": "musl-gcc"}
+    need = {"c99": "c99", "clang": "clang", "icx": "icx", "musl": "musl-gcc"}
     if name in need and not which(need[name]):
         return "%s not found" % need[name]
     return None
@@ -671,6 +677,50 @@ def check_ldfrexp(ctx):
     if bad:
         return Result("FAIL", "%d direct calls of ldexp/frexp (use gsl_ldexp/gsl_frexp)" % len(bad), bad[:40])
     return Result("PASS", "no direct calls of ldexp/frexp in library sources")
+
+
+def guarded_lines(path):
+    """(line, guarded) for each line of path, comments removed; guarded
+    inside #ifndef GSL_DISABLE_DEPRECATED"""
+    text = strip_c_comments(open(path, errors="replace").read())
+    stack = []
+    for line in text.split("\n"):
+        s = line.strip()
+        if s.startswith("#if"):
+            stack.append(s.startswith("#ifndef") and "GSL_DISABLE_DEPRECATED" in s)
+        elif s.startswith("#endif"):
+            if stack:
+                stack.pop()
+        else:
+            yield line, any(stack)
+
+
+def check_deprecated(ctx):
+    """a function defined only without GSL_DISABLE_DEPRECATED (inside
+    #ifndef GSL_DISABLE_DEPRECATED in the library sources) must be declared
+    the same way in the installed headers; otherwise a library built with
+    GSL_DISABLE_DEPRECATED lacks a function its headers declare"""
+    src = prepare_source(ctx)
+    define = re.compile(r"^(?:[A-Za-z_][\w \t*]*?[\s*])?(gsl_\w+)\s*\([^;]*$")
+    guarded_defs = {}
+    for path in sorted(glob.glob(os.path.join(src, "*", "*.c")) + glob.glob(os.path.join(src, "*", "*", "*.c"))):
+        rel = os.path.relpath(path, src)
+        if rel.startswith("doc") or os.path.basename(rel).startswith("test"):
+            continue
+        for line, guarded in guarded_lines(path):
+            m = define.match(line)
+            if m and guarded:
+                guarded_defs[m.group(1)] = rel
+    declared = {}
+    for path in glob.glob(os.path.join(src, "*", "gsl_*.h")):
+        for line, guarded in guarded_lines(path):
+            for name in re.findall(r"\b(gsl_\w+)\s*\(", line):
+                declared[name] = declared.get(name, True) and guarded
+    bad = ["%s (defined in %s) is declared without #ifndef GSL_DISABLE_DEPRECATED" % (n, f)
+           for n, f in sorted(guarded_defs.items()) if n in declared and not declared[n]]
+    if bad:
+        return Result("FAIL", "%d deprecated functions declared unconditionally" % len(bad), bad[:40])
+    return Result("PASS", "%d deprecated function definitions, all declared under the guard" % len(guarded_defs))
 
 
 def check_headers(ctx):
@@ -1088,6 +1138,7 @@ def all_checks():
         ("build:default", "build", BUILDS["default"][0], lambda c: check_build(c, "default")),
         ("symbols", "static", "exported symbols prefixed with gsl_", check_symbols),
         ("ldfrexp", "static", "library sources call gsl_ldexp/gsl_frexp, not ldexp/frexp", check_ldfrexp),
+        ("deprecated", "static", "deprecated definitions and declarations under the same guard", check_deprecated),
         ("headers", "static", "headers compiled together and alone (C89, C99, C11, C++)", check_headers),
         ("examples", "dynamic", "documentation examples (scripts/test_examples.py)", check_examples),
         ("verbose", "dynamic", "make check with GSL_TEST_VERBOSE=1", check_verbose),
@@ -1111,7 +1162,7 @@ def all_checks():
     return checks
 
 
-QUICK = ["version", "config-h", "build:default", "symbols", "ldfrexp", "headers", "examples", "abi", "docs:html"]
+QUICK = ["version", "config-h", "build:default", "symbols", "ldfrexp", "deprecated", "headers", "examples", "abi", "docs:html"]
 
 
 def select(checks, args):

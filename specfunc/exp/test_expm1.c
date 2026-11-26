@@ -190,6 +190,7 @@ do { \
  \
 } while (0)
 
+#ifndef GSL_DISABLE_DEPRECATED
 static int expm1_handler_calls = 0;
 
 static void
@@ -198,6 +199,7 @@ expm1_count_handler(const char * reason, const char * file, int line, int gsl_er
   (void) reason; (void) file; (void) line; (void) gsl_errno;
   ++expm1_handler_calls;
 }
+#endif /* !GSL_DISABLE_DEPRECATED */
 
 int
 test_expm1(void)
@@ -216,7 +218,8 @@ test_expm1(void)
   TEST_SF_RESULT(s,  gsl_sf_expm1_e, ( 0.001, &r), 0.0010005001667083417, TEST_TOL0, GSL_SUCCESS);
   TEST_SF_RESULT(s,  gsl_sf_expm1_e, ( 10.0, &r), exp(10.0)-1.0, TEST_TOL0, GSL_SUCCESS);
 
-  /* gsl_expm1 (gsl_sys.h): same values, no error handler */
+#ifndef GSL_DISABLE_DEPRECATED
+  /* gsl_expm1 (gsl_sys.h, deprecated): same values, no error handler */
   TEST_SF_VAL(s, gsl_expm1, (0.0), 0.0, TEST_TOL0);
   TEST_SF_VAL(s, gsl_expm1, (1e-10), 1.000000000050000000002e-10, TEST_TOL0);
   TEST_SF_VAL(s, gsl_expm1, (-1e-10), -9.999999999500000000017e-11, TEST_TOL0);
@@ -233,5 +236,6 @@ test_expm1(void)
     gsl_test(!(gsl_isinf(y) == 1), "gsl_expm1(1000) is +Inf");
     s += !(gsl_isinf(y) == 1);
   }
+#endif /* !GSL_DISABLE_DEPRECATED */
   return s;
 }

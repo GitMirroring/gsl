@@ -403,7 +403,7 @@ test_cond(const gsl_matrix * A)
 
   gsl_matrix_memcpy(QR, A);
   gsl_linalg_QR_decomp_r(QR, T);
-  gsl_linalg_tri_upper_rcond(QR, &rcond, work);
+  gsl_linalg_tri_rcond(CblasUpper, QR, &rcond, work);
 
   gsl_matrix_free(QR);
   gsl_matrix_free(T);

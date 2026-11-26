@@ -25,6 +25,11 @@
 #include <gsl/gsl_sf.h>
 #include "test_sf.h"
 
+#ifndef GSL_DISABLE_DEPRECATED
+
+/* tests of the deprecated gsl_sf_legendre array interface (replaced by
+   gsl_sf_alf, tested in test_alf.c) */
+
 static double
 test_legendre_dx(const size_t l)
 {
@@ -538,6 +543,8 @@ test_legendre_all(const size_t lmax)
 
   return s;
 } /* test_legendre_all() */
+
+#endif /* !GSL_DISABLE_DEPRECATED */
 
 int test_legendre(void)
 {
@@ -1068,6 +1075,7 @@ int test_legendre(void)
   TEST_SF(s, gsl_sf_legendre_Ql_e, (1000,  0.5, &r), 0.030105074974005303500,  TEST_TOL1, GSL_SUCCESS);
   TEST_SF(s, gsl_sf_legendre_Ql_e, (1000,  1.1, &r), 1.0757258447825356443e-194, TEST_TOL3, GSL_SUCCESS);
 
+#ifndef GSL_DISABLE_DEPRECATED
   /* test associated legendre functions */
   {
     size_t l;
@@ -1079,6 +1087,7 @@ int test_legendre(void)
     test_legendre_all(1000);
     /*test_legendre_all(2700);*/
   }
+#endif /* !GSL_DISABLE_DEPRECATED */
 
   return s;
 }

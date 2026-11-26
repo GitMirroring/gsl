@@ -62,7 +62,9 @@ double gsl_sf_log_abs(const double x);
 int gsl_sf_complex_log_e(const double zr, const double zi, gsl_sf_result * lnr, gsl_sf_result * theta);
 
 
-/* Log(1 + x)
+#ifndef GSL_DISABLE_DEPRECATED
+
+/* Log(1 + x); deprecated: use gsl_sf_log1p()
  *
  * exceptions: GSL_EDOM
  */
@@ -70,12 +72,14 @@ int gsl_sf_log_1plusx_e(const double x, gsl_sf_result * result);
 double gsl_sf_log_1plusx(const double x);
 
 
-/* Log(1 + x) - x
+/* Log(1 + x) - x; deprecated: use gsl_sf_log1pmx()
  *
  * exceptions: GSL_EDOM
  */
 int gsl_sf_log_1plusx_mx_e(const double x, gsl_sf_result * result);
 double gsl_sf_log_1plusx_mx(const double x);
+
+#endif /* !GSL_DISABLE_DEPRECATED */
 
 /* log/log1p.c */
 int gsl_sf_log1p_e(const double x, gsl_sf_result * result);
