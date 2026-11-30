@@ -4,11 +4,14 @@
 #include <gsl/gsl_fft_real.h>
 #include <gsl/gsl_fft_halfcomplex.h>
 
+#define N 100
+
 int
 main (void)
 {
-  int i, n = 100;
-  double data[n];
+  int i;
+  const int n = N;
+  double data[N];
 
   gsl_fft_real_wavetable * real;
   gsl_fft_halfcomplex_wavetable * hc;

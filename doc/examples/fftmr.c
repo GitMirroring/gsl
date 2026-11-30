@@ -6,12 +6,14 @@
 #define REAL(z,i) ((z)[2*(i)])
 #define IMAG(z,i) ((z)[2*(i)+1])
 
+#define N 630
+
 int
 main (void)
 {
   int i;
-  const int n = 630;
-  double data[2*n];
+  const int n = N;
+  double data[2*N];
 
   gsl_fft_complex_wavetable * wavetable;
   gsl_fft_complex_workspace * workspace;
