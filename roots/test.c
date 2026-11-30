@@ -653,7 +653,8 @@ test_fsolver_edge (const gsl_root_fsolver_type * T)
     }
 
   /* with zero tolerances the bracket must shrink to one unit in the
-     last place around the root */
+     last place around the root; on [2,4) one ulp is 2*GSL_DBL_EPSILON
+     and hi - lo is exact */
   F = make_function (&test_basic_functions[0]);   /* sin(x) */
   gsl_root_fsolver_set (s, &F, 3.0, 4.0);
   status = solve_fsolver (s, 0.0, 0.0, 200);
@@ -662,7 +663,7 @@ test_fsolver_edge (const gsl_root_fsolver_type * T)
     const double hi = gsl_root_fsolver_x_upper (s);
 
     gsl_test ((status != GSL_SUCCESS && status != GSL_CONTINUE)
-              || hi > nextafter (lo, 4.0) || !(lo <= M_PI && M_PI <= hi),
+              || hi - lo > 2.0 * GSL_DBL_EPSILON || !(lo <= M_PI && M_PI <= hi),
               "%s, sin(x) [3, 4], zero tolerance, final bracket [%.17g, %.17g] is one ulp",
               T->name, lo, hi);
   }
