@@ -766,7 +766,7 @@ def check_headers(ctx):
 
 
 def check_version(ctx):
-    """version strings consistent across configure.ac, NEWS and doc/conf.py"""
+    """version strings consistent across configure.ac, NEWS, doc/conf.py and doc/gsl-ref.info"""
     src = prepare_source(ctx)
     cfg = open(os.path.join(src, "configure.ac")).read()
     details, status = [], "PASS"
@@ -790,6 +790,15 @@ def check_version(ctx):
     mm = re.search(r"^copyright\s*=\s*'([^']*)'", conf, re.M)
     if mm and year not in mm.group(1):
         details.append("doc/conf.py copyright '%s' does not include %s" % (mm.group(1), year))
+        status = "WARN"
+    try:
+        info = open(os.path.join(src, "doc", "gsl-ref.info"), errors="replace").read(2000)
+    except OSError:
+        info = ""
+    mm = re.search(r"^\s*GSL (\S+), ", info, re.M)
+    if not mm or mm.group(1) != v:
+        details.append("doc/gsl-ref.info is for GSL %s, expected %s: run 'cd doc && make info' and commit it"
+                       % (mm.group(1) if mm else "?", v))
         status = "WARN"
     lt = {k: re.search(r"^%s=(\d+)" % k, cfg, re.M) for k in ("GSL_CURRENT", "GSL_REVISION", "GSL_AGE")}
     lts = ":".join(lt[k].group(1) if lt[k] else "?" for k in ("GSL_CURRENT", "GSL_REVISION", "GSL_AGE"))
