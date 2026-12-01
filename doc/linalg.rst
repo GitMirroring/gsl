@@ -1043,6 +1043,32 @@ This basic solution is not guaranteed to be the minimum norm solution unless
    :data:`p`) computed by :func:`gsl_linalg_QRPT_decomp_r`, applying :math:`Q`
    with Level 3 BLAS. The workspace :data:`work` has length :math:`N`.
 
+.. function:: int gsl_linalg_complex_QRPT_decomp (gsl_matrix_complex * A, gsl_matrix_complex * T, gsl_permutation * p, int * signum, gsl_matrix_complex * work)
+
+   This function computes the :math:`QRP^T` decomposition :math:`A = Q R P^T` of the
+   complex :math:`M`-by-:math:`N` matrix :data:`A`, in the same way as
+   :func:`gsl_linalg_QRPT_decomp_r`. :math:`Q` is unitary, :math:`Q = I - V T V^H` for
+   the first :math:`K = \min(M,N)` columns of :data:`A`, in the format of
+   :func:`gsl_linalg_complex_QR_decomp_r`, and the diagonal of :math:`R` is real. The
+   block reflector :data:`T` is :math:`n_b`-by-:math:`K` with :math:`1 \le n_b \le K`,
+   and the workspace :data:`work` is :math:`(n_b + 2)`-by-:math:`N`.
+
+.. function:: int gsl_linalg_complex_QRPT_solve (const gsl_matrix_complex * QR, const gsl_matrix_complex * T, const gsl_permutation * p, const gsl_vector_complex * b, gsl_vector_complex * x)
+              int gsl_linalg_complex_QRPT_lssolve (const gsl_matrix_complex * QR, const gsl_matrix_complex * T, const gsl_permutation * p, const gsl_vector_complex * b, gsl_vector_complex * x, gsl_vector_complex * residual, gsl_vector_complex * work)
+              int gsl_linalg_complex_QRPT_lssolve2 (const gsl_matrix_complex * QR, const gsl_matrix_complex * T, const gsl_permutation * p, const gsl_vector_complex * b, const size_t rank, gsl_vector_complex * x, gsl_vector_complex * residual, gsl_vector_complex * work)
+
+   These functions are the complex versions of :func:`gsl_linalg_QRPT_solve_r`,
+   :func:`gsl_linalg_QRPT_lssolve_r` and :func:`gsl_linalg_QRPT_lssolve2_r`, using the
+   decomposition (:data:`QR`, :data:`T`, :data:`p`) computed by
+   :func:`gsl_linalg_complex_QRPT_decomp`.
+
+.. function:: size_t gsl_linalg_complex_QRPT_rank (const gsl_matrix_complex * QR, const double tol)
+              int gsl_linalg_complex_QRPT_rcond (const gsl_matrix_complex * QR, double * rcond, gsl_vector * work)
+
+   These functions are the complex versions of :func:`gsl_linalg_QRPT_rank` and
+   :func:`gsl_linalg_QRPT_rcond`. The real workspace :data:`work` of
+   :func:`gsl_linalg_complex_QRPT_rcond` has length :math:`6 N`.
+
 .. function:: int gsl_linalg_QRPT_QRsolve (const gsl_matrix * Q, const gsl_matrix * R, const gsl_permutation * p, const gsl_vector * b, gsl_vector * x)
 
    This function solves the square system :math:`R P^T x = Q^T b` for
