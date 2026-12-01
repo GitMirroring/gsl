@@ -1,6 +1,16 @@
 * What is new in gsl-2.10:
 
-** gsl_multilarge_linear_tsqr now uses the blocked QR factorizations
+** new module gsl_regls for regularized linear least squares,
+
+** new function gsl_linalg_SV_values: the singular values of a matrix
+   without the singular vectors
+
+** new module gsl_tsqr: sequential TSQR accumulation
+
+** gsl_linalg_SV_decomp, gsl_linalg_SV_decomp_mod and
+   gsl_linalg_SV_decomp_jacobi accept matrices with fewer rows than
+   columns (M < N): the extra singular values are zero, and the last N - M
+   columns of V are an orthonormal basis of the null space
 
 ** blocked QR factorizations: gsl_linalg_QR_decomp_r,
    gsl_linalg_complex_QR_decomp_r, gsl_linalg_QR_UR_decomp,

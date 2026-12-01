@@ -753,6 +753,8 @@ combination/Makefile         \
 complex/Makefile             \
 const/Makefile               \
 dd/Makefile                  \
+tsqr/Makefile                \
+regls/Makefile               \
 deriv/Makefile               \
 dht/Makefile                 \
 diff/Makefile                \

@@ -1662,12 +1662,10 @@ int test_SV_decomp(void)
   gsl_test(f, "  SV_decomp m(5,1)");
   s += f;
 
-  /* M<N not implemented yet */
-#if 0
+  /* M < N */
   f = test_SV_decomp_dim(m35, 2 * 8.0 * GSL_DBL_EPSILON);
   gsl_test(f, "  SV_decomp m(3,5)");
   s += f;
-#endif
   f = test_SV_decomp_dim(m53, 2 * 64.0 * GSL_DBL_EPSILON);
   gsl_test(f, "  SV_decomp m(5,3)");
   s += f;
@@ -1925,12 +1923,10 @@ int test_SV_decomp_mod(void)
   gsl_test(f, "  SV_decomp_mod m(5,1)");
   s += f;
 
-  /* M<N not implemented yet */
-#if 0
+  /* M < N */
   f = test_SV_decomp_mod_dim(m35, 2 * 8.0 * GSL_DBL_EPSILON);
   gsl_test(f, "  SV_decomp_mod m(3,5)");
   s += f;
-#endif
   f = test_SV_decomp_mod_dim(m53, 2 * 64.0 * GSL_DBL_EPSILON);
   gsl_test(f, "  SV_decomp_mod m(5,3)");
   s += f;
@@ -2170,12 +2166,10 @@ int test_SV_decomp_jacobi(void)
   gsl_test(f, "  SV_decomp_jacobi m(5,1)");
   s += f;
 
-  /* M<N not implemented yet */
-#if 0
+  /* M < N */
   f = test_SV_decomp_jacobi_dim(m35, 2 * 8.0 * GSL_DBL_EPSILON);
   gsl_test(f, "  SV_decomp_jacobi m(3,5)");
   s += f;
-#endif
   f = test_SV_decomp_jacobi_dim(m53, 2 * 64.0 * GSL_DBL_EPSILON);
   gsl_test(f, "  SV_decomp_jacobi m(5,3)");
   s += f;
@@ -3359,6 +3353,9 @@ main(void)
   gsl_test(test_SV_decomp_mod(),         "Singular Value Decomposition (Mod)");
   gsl_test(test_SV_solve(),              "SVD Solve");
   gsl_test(test_SV_lssolve(r),           "SVD LS Solve");
+  gsl_test(test_SV_decomp_wide(r),       "SVD of wide matrices (M < N)");
+  gsl_test(test_SV_values(r),            "SVD singular values only");
+  gsl_test(test_SV_scaling(r),           "SVD of scaled matrices");
 
   gsl_test(test_cholesky_decomp_unit(),  "Cholesky Decomposition [unit triangular]");
   gsl_test(test_cholesky_solve(),        "Cholesky Solve");

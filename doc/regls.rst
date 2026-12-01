@@ -1,0 +1,346 @@
+.. index::
+   single: regularized least squares
+   single: Tikhonov regularization
+   single: L-curve
+   single: generalized cross validation
+   single: marginal likelihood
+
+.. _chap_regls:
+
+*************************
+Regularized Least Squares
+*************************
+
+This chapter describes routines for the regularized linear least squares
+problem
+
+.. only:: not texinfo
+
+   .. math:: \min_x \| y - X x \|^2 + \lambda^2 \| L (x - x_0) \|^2
+
+.. only:: texinfo
+
+   ::
+
+      min_x || y - X x ||^2 + lambda^2 || L (x - x0) ||^2
+
+with a regularization matrix :math:`L` (the identity, a diagonal matrix, or
+a general :math:`P`-by-:math:`N` matrix of any :math:`P` and any rank), an
+optional prior mean
+:math:`x_0`, and the choice of the regularization parameter :math:`\lambda`
+by the L-curve, generalized cross validation (GCV) or the marginal
+likelihood. The system may be given as dense data, or as the triangular
+factor accumulated with the routines of the previous chapter, so the same
+routines serve small and very large problems; the number of data may also
+be smaller than the number of parameters.
+
+The functions described in this chapter are declared in the header file
+:file:`gsl_regls.h`.
+
+Overview
+========
+
+All routines work on a reduced form of the :math:`M` data rows. A QR
+factorization of the data matrix,
+
+.. only:: not texinfo
+
+   .. math:: X = Q \left( \begin{array}{c} R \\ 0 \end{array} \right), \qquad Q^T y = \left( \begin{array}{c} z \\ z_2 \end{array} \right)
+
+.. only:: texinfo
+
+   ::
+
+      X = Q [ R ]      Q^T y = [ z  ]
+            [ 0 ]              [ z2 ]
+
+defines the :math:`N`-by-:math:`N` upper triangular matrix :math:`R`, the
+vector :math:`z` of length :math:`N`, and the scalar
+
+.. only:: not texinfo
+
+   .. math:: \rho = \| z_2 \|
+
+.. only:: texinfo
+
+   ::
+
+      rho = || z2 ||
+
+which is the norm of the part of :math:`y` orthogonal to the columns of
+:math:`X`: the part of the residual which no choice of :math:`x` can
+reduce (the residual norm of the unregularized least squares solution, if
+:math:`R` is nonsingular). Then
+
+.. only:: not texinfo
+
+   .. math:: \| y - X x \|^2 = \| z - R x \|^2 + \rho^2
+
+.. only:: texinfo
+
+   ::
+
+      || y - X x ||^2 = || z - R x ||^2 + rho^2
+
+for all :math:`x`, so the reduced system :math:`(R, z, \rho, M)` carries
+everything the routines of this chapter need from the data. If
+:math:`M < N`, the last :math:`N - M` rows of :math:`R` and elements of
+:math:`z` are zero, and :math:`\rho = 0`. The reduced system is computed
+by :func:`gsl_regls_set_dense`, taken from a :type:`gsl_tsqr_workspace` by
+:func:`gsl_regls_set_tsqr`, or given directly with
+:func:`gsl_regls_set_reduced`.
+
+The matrix :math:`L`
+can be chosen, and changed, after the data have been accumulated; only its
+:math:`N`-by-:math:`N` triangular factor is stored, so it may have any
+number of rows.
+
+A solution for a given :math:`\lambda` is computed from the triangular
+factor of the matrix
+
+.. only:: not texinfo
+
+   .. math:: \left( \begin{array}{c} R \\ \lambda L \end{array} \right)
+
+.. only:: texinfo
+
+   ::
+
+      [ R        ]
+      [ lambda L ]
+
+by a blocked QR factorization, which also gives the covariance matrix of
+the solution. No singular value decomposition is needed, and the normal
+equations are not formed.
+
+To choose :math:`\lambda`, the problem is transformed to Tikhonov standard
+form (Elden) for the current :math:`L`, and the singular values of the
+standard form matrix are computed, once for each :math:`L` and right hand
+side. Every point of the curves below then costs :math:`O(N)` work. The
+singular vectors are not computed (see :func:`gsl_linalg_SV_values`), which
+makes this step much faster than a full singular value decomposition; they
+are computed only for the truncated SVD solution and for systems which are
+numerically singular. Singular values below :math:`N \epsilon s_{max}` are
+taken as zero.
+
+The solution and its covariance do not involve the inverse of :math:`L`,
+and are computed stably for any :math:`L`. The standard form does: the
+values of the curves, the degrees of freedom and the truncated SVD solution
+have a relative accuracy of about :math:`\kappa(L) \epsilon`, where
+:math:`\kappa(L)` is the condition number of :math:`L` (of its part outside
+the null space). This is of no concern for the usual regularization
+matrices, such as scaled identities and finite difference operators, but
+the curves of a matrix with :math:`\kappa(L)` of :math:`10^{10}` or more
+are accurate to a few digits only. A matrix with
+:math:`\kappa(L) > 1 / (N \epsilon)` is treated as rank deficient: its
+smallest singular directions are added to the null space.
+
+If :math:`L` has a null space (for example a matrix of :math:`P < N` rows,
+or a finite difference matrix), the components of :math:`x` in it are not
+regularized: the data must determine them. If they do not, there is no
+unique solution for any :math:`\lambda`, and the routines return
+:macro:`GSL_ESING`.
+
+Setting up the problem
+======================
+
+.. type:: gsl_regls_workspace
+
+   This workspace holds the reduced system, the regularization matrix and the
+   singular values of the standard form.
+
+.. function:: gsl_regls_workspace * gsl_regls_alloc (const size_t N)
+
+   This function allocates a workspace for :math:`N` parameters. The
+   regularization matrix is initially the identity, with no prior mean. The
+   workspace holds about :math:`2 N^2` numbers; the storage for a general
+   regularization matrix (:math:`3 N^2`) and for the singular vectors
+   (:math:`N^2`) is allocated when it is first needed.
+
+.. function:: void gsl_regls_free (gsl_regls_workspace * w)
+
+   This function frees the memory associated with the workspace :data:`w`.
+
+.. function:: int gsl_regls_set_dense (const gsl_matrix * X, const gsl_vector * y, const gsl_vector * weights, gsl_regls_workspace * w)
+
+   This function sets the system from the :math:`M`-by-:math:`N` matrix
+   :data:`X` and the right hand side :data:`y`, with optional row weights
+   :math:`w_i \ge 0` (the residual is then :math:`\sum w_i r_i^2`), or
+   :code:`NULL`. Any :math:`M` is allowed, also :math:`M < N`. The rows are
+   reduced in blocks by a blocked QR factorization; :data:`X` and
+   :data:`y` are not modified, and no :math:`M`-by-:math:`N` storage is used. Rows of zero weight are not counted in
+   :math:`M`.
+
+.. function:: int gsl_regls_set_tsqr (const gsl_tsqr_workspace * t, const size_t i, gsl_regls_workspace * w)
+
+   This function sets the system of right hand side :math:`i` from a
+   :type:`gsl_tsqr_workspace` with :math:`N` parameters.
+
+.. function:: int gsl_regls_set_reduced (const gsl_matrix * R, const gsl_vector * z, const double rho, const size_t M, gsl_regls_workspace * w)
+
+   This function sets the reduced system directly: the :math:`m`-by-:math:`N`
+   matrix :data:`R`, the right hand side :data:`z` of length :math:`m`, the
+   norm :data:`rho` :math:`\ge 0` of the part of the residual which does not
+   depend on :math:`x` (:math:`\rho` of the Overview; 0 if :data:`R` and
+   :data:`z` are the complete data), and the number of data rows :data:`M`. If :data:`R` is not upper triangular with
+   :math:`m \le N`, it is first reduced to that form.
+
+.. function:: int gsl_regls_set_L_identity (gsl_regls_workspace * w)
+              int gsl_regls_set_L_diag (const gsl_vector * d, gsl_regls_workspace * w)
+              int gsl_regls_set_L (const gsl_matrix * L, gsl_regls_workspace * w)
+
+   These functions set the regularization matrix to the identity, to the
+   diagonal matrix with diagonal :math:`d_i \ge 0`, or to the general
+   :math:`P`-by-:math:`N` matrix :data:`L`. :data:`L` may have any number of
+   rows :math:`P \ge 1` and any rank; it may have a null space (for example
+   a finite difference matrix, or a diagonal with zero entries), linearly
+   dependent rows and zero rows. A matrix which is zero is an error
+   (:macro:`GSL_EINVAL`).
+
+.. function:: int gsl_regls_set_prior (const gsl_vector * x0, gsl_regls_workspace * w)
+
+   This function sets the prior mean :data:`x0`, or no prior mean if
+   :data:`x0` is :code:`NULL`.
+
+Solutions
+=========
+
+.. function:: int gsl_regls_solve (const double lambda, gsl_vector * x, double * rnorm, double * snorm, gsl_regls_workspace * w)
+
+   This function computes the regularized solution :data:`x` for
+   :math:`\lambda \ge 0`, its residual norm :math:`\| y - X x \|` in
+   :data:`rnorm` and solution norm :math:`\| L (x - x_0) \|` in :data:`snorm`.
+   For :math:`\lambda = 0` it is the least squares solution which minimizes
+   :math:`\| L (x - x_0) \|` among all least squares solutions (the minimum
+   norm solution for :math:`L = I`). The function returns
+   :macro:`GSL_ESING` if the data do not determine the null space of
+   :math:`L`.
+
+.. function:: int gsl_regls_tsvd (const double tol, gsl_vector * x, double * rnorm, double * snorm, size_t * rank, gsl_regls_workspace * w)
+
+   This function computes the truncated SVD solution of the standard form
+   problem, using the singular values :math:`s_i > tol \; s_{max}`; their
+   number is returned in :data:`rank`.
+
+.. function:: int gsl_regls_covar (const double lambda, gsl_matrix * C, gsl_regls_workspace * w)
+
+   This function computes the :math:`N`-by-:math:`N` matrix
+   :math:`C = (R^T R + \lambda^2 L^T L)^{-1}`, the covariance matrix of the
+   solution for unit noise variance (the posterior covariance of the Gaussian
+   model of the marginal likelihood), from the triangular factor used by
+   :func:`gsl_regls_solve` (which is reused if :data:`lambda` is the same).
+   It returns :macro:`GSL_ESING` if the matrix is numerically singular.
+
+.. function:: int gsl_regls_dof (const double lambda, double * dof, gsl_regls_workspace * w)
+
+   This function computes the effective number of parameters, the trace of
+   the influence matrix, :math:`\sum_i f_i + (N - r)` with the filter
+   factors :math:`f_i = s_i^2 / (s_i^2 + \lambda^2)` and :math:`r` the rank
+   of :math:`L`.
+
+Choosing the regularization parameter
+=====================================
+
+The curves below are evaluated for a vector of values of :math:`\lambda`
+given by the caller, so that they can be plotted on any grid, and the
+optimum of each is searched on a grid (increasing, of at least 3 points)
+and refined between the neighbours of the best grid point. The argument
+:data:`edge` of the search functions is set to 0 if the optimum lies inside
+the grid, and to :math:`-1` or :math:`+1` if it is at its first or last
+point: then the grid does not bracket the optimum, and the data may not
+determine :math:`\lambda` at all.
+
+.. function:: int gsl_regls_lambda_grid (gsl_vector * lambda, gsl_regls_workspace * w)
+
+   This function fills :data:`lambda` with logarithmically spaced values from
+   the smallest nonzero singular value of the standard form (at least
+   :math:`16 \epsilon s_{max}`) to the largest, :math:`s_{max}`.
+
+.. function:: int gsl_regls_lcurve (const gsl_vector * lambda, gsl_vector * rnorm, gsl_vector * snorm, gsl_regls_workspace * w)
+
+   This function computes the residual norms and solution norms of the
+   L-curve for each value of :data:`lambda`.
+
+.. function:: int gsl_regls_lcurve_curvature (const gsl_vector * lambda, gsl_vector * kappa, gsl_regls_workspace * w)
+              int gsl_regls_lcurve_corner (const gsl_vector * lambda, double * lambda_corner, int * edge, gsl_regls_workspace * w)
+
+   These functions compute the curvature of the L-curve
+   :math:`(\log \| y - X x \|, \log \| L (x - x_0) \|)`, positive at its
+   corner, and the corner, the point of maximum curvature.
+
+.. function:: int gsl_regls_gcv_curve (const gsl_vector * lambda, gsl_vector * G, gsl_regls_workspace * w)
+              int gsl_regls_gcv_min (const gsl_vector * lambda, double * lambda_min, double * G_min, int * edge, gsl_regls_workspace * w)
+
+   These functions compute the GCV function
+   :math:`G(\lambda) = \| y - X x \|^2 / (M - \textrm{tr}(H))^2`, with
+   :math:`\textrm{tr}(H)` the effective number of parameters, and its
+   minimum. :math:`G` is :math:`+\infty` where
+   :math:`\textrm{tr}(H) \ge M`, as for :math:`\lambda \to 0` when
+   :math:`M \le N`.
+
+.. enum:: gsl_regls_noise_type
+
+   .. macro:: GSL_REGLS_NOISE_KNOWN
+
+      The noise standard deviation :math:`\sigma` is given.
+
+   .. macro:: GSL_REGLS_NOISE_PROFILE
+
+      :math:`\sigma` is estimated: it is replaced by its maximum likelihood
+      value (the likelihood is profiled).
+
+.. function:: int gsl_regls_ml_curve (const gsl_regls_noise_type noise, const double sigma, const gsl_vector * lambda, gsl_vector * logml, gsl_regls_workspace * w)
+              int gsl_regls_ml_max (const gsl_regls_noise_type noise, const double sigma, const gsl_vector * lambda, double * lambda_max, double * logml_max, int * edge, gsl_regls_workspace * w)
+
+   These functions compute the log marginal likelihood
+   :math:`\log p(y | \lambda)` of the Gaussian model
+
+   .. only:: not texinfo
+
+      .. math:: y = X x + e, \quad e \sim N(0, \sigma^2 I), \quad L (x - x_0) \sim N(0, \sigma^2 / \lambda^2 I)
+
+   .. only:: texinfo
+
+      ::
+
+         y = X x + e,  e ~ N(0, sigma^2 I),  L (x - x0) ~ N(0, sigma^2 / lambda^2 I)
+
+   and its maximum. If :math:`L` has a null space, its components have a
+   flat prior and are integrated out (as in restricted maximum likelihood,
+   REML), and the value is defined up to a constant independent of
+   :math:`\lambda`. If the residuals contain correlated signal which the
+   model does not describe, the estimated :math:`\sigma` is too small, and
+   the marginal likelihood favours too little regularization; weights which
+   are the inverse variances of the full error budget, with
+   :macro:`GSL_REGLS_NOISE_KNOWN`, avoid this.
+
+Diagnostics
+===========
+
+.. function:: size_t gsl_regls_nparams (gsl_regls_workspace * w)
+
+   This function returns the number of parameters of the standard form, the
+   rank of :math:`L` (:math:`N` if :math:`L` has no null space), or 0 on
+   error.
+
+.. function:: int gsl_regls_svals (gsl_vector * s, gsl_regls_workspace * w)
+              int gsl_regls_picard (gsl_vector * beta, gsl_regls_workspace * w)
+              int gsl_regls_smax (double * smax, gsl_regls_workspace * w)
+
+   These functions return the singular values :math:`s_i` of the standard
+   form, the coefficients :math:`\beta_i = u_i^T y_s` of its right hand side
+   (plotted together with :math:`s_i` and :math:`|\beta_i| / s_i`, the Picard
+   plot shows where the data are dominated by noise), and the largest
+   singular value. The vectors have length :func:`gsl_regls_nparams`.
+
+References
+==========
+
+* L. Elden, Algorithms for the regularization of ill-conditioned least
+  squares problems, BIT 17, 134-145, 1977.
+
+* P. C. Hansen, Rank-Deficient and Discrete Ill-Posed Problems, SIAM, 1998.
+
+* G. Wahba, A comparison of GCV and GML for choosing the smoothing parameter
+  in the generalized spline smoothing problem, Annals of Statistics 13,
+  1378-1402, 1985.

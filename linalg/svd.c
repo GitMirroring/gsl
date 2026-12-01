@@ -29,6 +29,16 @@
 
 #include "svdstep.c"
 
+/* algorithms of the SVD of a wide matrix (svd_wide()) */
+#define SVD_GOLUB_REINSCH 0
+#define SVD_MODIFIED      1
+#define SVD_JACOBI        2
+
+static int svd_wide (gsl_matrix * A, gsl_matrix * X, gsl_matrix * V, gsl_vector * S,
+                     gsl_vector * work, const int method);
+static int svd_bidiag_iterate (gsl_vector * S, gsl_vector * f, gsl_matrix * U, gsl_matrix * V,
+                               gsl_matrix * C);
+
 /* Factorise a general M x N matrix A into,
  *
  *   A = U D V^T
@@ -43,23 +53,23 @@
  * transpose to form the product above.
  *
  * The diagonal matrix D is stored in the vector S,  D_ii = S_i
+ *
+ * For M < N (svd_wide()), only the first M singular values can be
+ * nonzero: S_i = 0 and column i of U is zero for i >= M, and the last
+ * N - M columns of V are an orthonormal basis of the null space of A
  */
 
 int
 gsl_linalg_SV_decomp (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, 
                       gsl_vector * work)
 {
-  size_t a, b, i, j, iter;
+  size_t i, j;
 
   const size_t M = A->size1;
   const size_t N = A->size2;
   const size_t K = GSL_MIN (M, N);
 
-  if (M < N)
-    {
-      GSL_ERROR ("svd of MxN matrix, M<N, is not implemented", GSL_EUNIMPL);
-    }
-  else if (V->size1 != N)
+  if (V->size1 != N)
     {
       GSL_ERROR ("square matrix V must match second dimension of matrix A",
                  GSL_EBADLEN);
@@ -77,6 +87,11 @@ gsl_linalg_SV_decomp (gsl_matrix * A, gsl_matrix * V, gsl_vector * S,
     {
       GSL_ERROR ("length of workspace must match second dimension of matrix A",
                  GSL_EBADLEN);
+    }
+
+  if (M < N)
+    {
+      return svd_wide (A, NULL, V, S, work, SVD_GOLUB_REINSCH);
     }
 
   /* Handle the case of N = 1 (SVD of a column vector) */
@@ -105,116 +120,12 @@ gsl_linalg_SV_decomp (gsl_matrix * A, gsl_matrix * V, gsl_vector * S,
     gsl_linalg_bidiag_decomp (A, S, &f.vector);
     gsl_linalg_bidiag_unpack2 (A, S, &f.vector, V);
     
-    /* apply reduction steps to B=(S,Sd) */
-    
-    chop_small_elements (S, &f.vector);
-    
-    /* Progressively reduce the matrix until it is diagonal */
-    
-    b = N - 1;
-    iter = 0;
+    {
+      int status = svd_bidiag_iterate (S, &f.vector, A, V, NULL);
 
-    while (b > 0)
-      {
-        double fbm1 = gsl_vector_get (&f.vector, b - 1);
-
-        if (fbm1 == 0.0 || gsl_isnan (fbm1))
-          {
-            b--;
-            continue;
-          }
-        
-        /* Find the largest unreduced block (a,b) starting from b
-           and working backwards */
-
-        a = b - 1;
-
-        while (a > 0)
-          {
-            double fam1 = gsl_vector_get (&f.vector, a - 1);
-
-            if (fam1 == 0.0 || gsl_isnan (fam1))
-              {
-                break;
-              }
-            
-            a--;
-          }
-
-        iter++;
-        
-        if (iter > 100 * N) 
-          {
-            GSL_ERROR("SVD decomposition failed to converge", GSL_EMAXITER);
-          }
-
-        
-        {
-          const size_t n_block = b - a + 1;
-          gsl_vector_view S_block = gsl_vector_subvector (S, a, n_block);
-          gsl_vector_view f_block = gsl_vector_subvector (&f.vector, a, n_block - 1);
-          
-          gsl_matrix_view U_block =
-            gsl_matrix_submatrix (A, 0, a, A->size1, n_block);
-          gsl_matrix_view V_block =
-            gsl_matrix_submatrix (V, 0, a, V->size1, n_block);
-          
-          int rescale = 0;
-          double scale = 1; 
-          double norm = 0;
-
-          /* Find the maximum absolute values of the diagonal and subdiagonal */
-
-          for (i = 0; i < n_block; i++) 
-            {
-              double s_i = gsl_vector_get (&S_block.vector, i);
-              double a = fabs(s_i);
-              if (a > norm) norm = a;
-            }
-
-          for (i = 0; i < n_block - 1; i++) 
-            {
-              double f_i = gsl_vector_get (&f_block.vector, i);
-              double a = fabs(f_i);
-              if (a > norm) norm = a;
-            }
-
-          /* Temporarily scale the submatrix if necessary */
-
-          if (norm > GSL_SQRT_DBL_MAX)
-            {
-              scale = (norm / GSL_SQRT_DBL_MAX);
-              rescale = 1;
-            }
-          else if (norm < GSL_SQRT_DBL_MIN && norm > 0)
-            {
-              scale = (norm / GSL_SQRT_DBL_MIN);
-              rescale = 1;
-            }
-
-          if (rescale) 
-            {
-              gsl_blas_dscal(1.0 / scale, &S_block.vector);
-              gsl_blas_dscal(1.0 / scale, &f_block.vector);
-            }
-
-          /* Perform the implicit QR step */
-          
-          qrstep (&S_block.vector, &f_block.vector, &U_block.matrix, &V_block.matrix);
-          /* remove any small off-diagonal elements */
-          
-          chop_small_elements (&S_block.vector, &f_block.vector);
-          
-          /* Undo the scaling if needed */
-
-          if (rescale)
-            {
-              gsl_blas_dscal(scale, &S_block.vector);
-              gsl_blas_dscal(scale, &f_block.vector);
-            }
-        }
-        
-      }
+      if (status)
+        return status;
+    }
   }
 
   /* Make singular values positive by reflections if necessary */
@@ -268,6 +179,151 @@ gsl_linalg_SV_decomp (gsl_matrix * A, gsl_matrix * V, gsl_vector * S,
 }
 
 
+/*
+gsl_linalg_SV_values()
+  Singular values of an M-by-N matrix A, M >= N, without the singular
+vectors; optionally U^T B for a matrix B of right hand sides, where
+A = U S V^T. This is much faster than gsl_linalg_SV_decomp(), which
+spends most of its time accumulating U and V.
+
+Inputs: A    - M-by-N matrix, M >= N; destroyed on output
+        B    - M-by-K matrix, or NULL; on output, the first N rows are
+               U^T B (in the order of the singular values), and rows N to
+               M-1 are the components of B orthogonal to the range of A:
+               the norm of column j of these rows is the residual norm of
+               the least squares problem min || A x - B(:,j) ||
+        S    - (output) singular values in decreasing order, length N
+        work - workspace, length N
+
+Return: success/error
+
+Notes:
+1) A is reduced to bidiagonal form by Householder transformations, which
+are applied to B; the rotations of the QR iteration on the bidiagonal
+matrix are applied to the rows of B instead of the columns of U
+
+2) The signs of the rows of U^T B are those of the U computed by
+gsl_linalg_SV_decomp() up to the usual sign ambiguity of the singular
+vector pairs (u_i, v_i)
+*/
+
+int
+gsl_linalg_SV_values (gsl_matrix * A, gsl_matrix * B, gsl_vector * S, gsl_vector * work)
+{
+  const size_t M = A->size1;
+  const size_t N = A->size2;
+
+  if (M < N)
+    {
+      GSL_ERROR ("matrix A must have M >= N", GSL_EBADLEN);
+    }
+  else if (N == 0)
+    {
+      GSL_ERROR ("matrix A must have N > 0", GSL_EBADLEN);
+    }
+  else if (B != NULL && B->size1 != M)
+    {
+      GSL_ERROR ("matrix B must have the rows of A", GSL_EBADLEN);
+    }
+  else if (S->size != N)
+    {
+      GSL_ERROR ("length of vector S must match second dimension of matrix A", GSL_EBADLEN);
+    }
+  else if (work->size != N)
+    {
+      GSL_ERROR ("length of workspace must match second dimension of matrix A", GSL_EBADLEN);
+    }
+  else if (N == 1)
+    {
+      /* a column vector: A = H (alpha e_1), S = |alpha|, U = +/- H e_1 */
+      gsl_vector_view c = gsl_matrix_column (A, 0);
+      const double tau = gsl_linalg_householder_transform (&c.vector);
+      const double alpha = gsl_matrix_get (A, 0, 0);
+
+      if (B != NULL)
+        {
+          gsl_linalg_householder_hm (tau, &c.vector, B);
+
+          if (alpha < 0.0)
+            {
+              gsl_vector_view b0 = gsl_matrix_row (B, 0);
+              gsl_vector_scale (&b0.vector, -1.0);
+            }
+        }
+
+      gsl_vector_set (S, 0, fabs (alpha));
+
+      return GSL_SUCCESS;
+    }
+  else
+    {
+      gsl_vector_view f = gsl_vector_subvector (work, 0, N - 1);
+      gsl_matrix_view C;
+      int status;
+      size_t i, j;
+
+      /* A = U_B B_d V_B^T, Householder scalars of U_B in S */
+      status = gsl_linalg_bidiag_decomp (A, S, &f.vector);
+      if (status)
+        return status;
+
+      /* B <= U_B^T B */
+      if (B != NULL)
+        {
+          for (j = 0; j < N; j++)
+            {
+              gsl_vector_const_view v = gsl_matrix_const_subcolumn (A, j, j, M - j);
+              gsl_matrix_view m = gsl_matrix_submatrix (B, j, 0, M - j, B->size2);
+
+              gsl_linalg_householder_hm (gsl_vector_get (S, j), &v.vector, &m.matrix);
+            }
+
+          C = gsl_matrix_submatrix (B, 0, 0, N, B->size2);
+        }
+
+      /* diagonal and superdiagonal of the bidiagonal matrix */
+      status = gsl_linalg_bidiag_unpack_B (A, S, &f.vector);
+      if (status)
+        return status;
+
+      status = svd_bidiag_iterate (S, &f.vector, NULL, NULL, (B != NULL) ? &C.matrix : NULL);
+      if (status)
+        return status;
+
+      /* singular values are made positive by reflections of V: no change to U^T B */
+      for (j = 0; j < N; j++)
+        gsl_vector_set (S, j, fabs (gsl_vector_get (S, j)));
+
+      /* sort into decreasing order */
+      for (i = 0; i < N; i++)
+        {
+          double S_max = gsl_vector_get (S, i);
+          size_t i_max = i;
+
+          for (j = i + 1; j < N; j++)
+            {
+              double Sj = gsl_vector_get (S, j);
+
+              if (Sj > S_max)
+                {
+                  S_max = Sj;
+                  i_max = j;
+                }
+            }
+
+          if (i_max != i)
+            {
+              gsl_vector_swap_elements (S, i, i_max);
+
+              if (B != NULL)
+                gsl_matrix_swap_rows (&C.matrix, i, i_max);
+            }
+        }
+
+      return GSL_SUCCESS;
+    }
+}
+
 /* Modified algorithm which is better for M>>N */
 
 int
@@ -280,11 +336,7 @@ gsl_linalg_SV_decomp_mod (gsl_matrix * A,
   const size_t M = A->size1;
   const size_t N = A->size2;
 
-  if (M < N)
-    {
-      GSL_ERROR ("svd of MxN matrix, M<N, is not implemented", GSL_EUNIMPL);
-    }
-  else if (V->size1 != N)
+  if (V->size1 != N)
     {
       GSL_ERROR ("square matrix V must match second dimension of matrix A",
                  GSL_EBADLEN);
@@ -311,6 +363,11 @@ gsl_linalg_SV_decomp_mod (gsl_matrix * A,
     {
       GSL_ERROR ("length of workspace must match second dimension of matrix A",
                  GSL_EBADLEN);
+    }
+
+  if (M < N)
+    {
+      return svd_wide (A, X, V, S, work, SVD_MODIFIED);
     }
 
   if (N == 1)
@@ -382,7 +439,12 @@ gsl_linalg_SV_decomp_mod (gsl_matrix * A,
 
   /* unpack R into X V S */
 
-  gsl_linalg_SV_decomp (X, V, S, work);
+  {
+    int status = gsl_linalg_SV_decomp (X, V, S, work);
+
+    if (status)
+      return status;
+  }
 
   /* Multiply L by X, to obtain U = L X, stored in U */
 
@@ -761,13 +823,7 @@ gsl_linalg_SV_leverage(const gsl_matrix *U, gsl_vector *h)
 int
 gsl_linalg_SV_decomp_jacobi (gsl_matrix * A, gsl_matrix * Q, gsl_vector * S)
 {
-  if (A->size1 < A->size2)
-    {
-      /* FIXME: only implemented  M>=N case so far */
-
-      GSL_ERROR ("svd of MxN matrix, M<N, is not implemented", GSL_EUNIMPL);
-    }
-  else if (Q->size1 != A->size2)
+  if (Q->size1 != A->size2)
     {
       GSL_ERROR ("square matrix Q must match second dimension of matrix A",
                  GSL_EBADLEN);
@@ -780,6 +836,10 @@ gsl_linalg_SV_decomp_jacobi (gsl_matrix * A, gsl_matrix * Q, gsl_vector * S)
     {
       GSL_ERROR ("length of vector S must match second dimension of matrix A",
                  GSL_EBADLEN);
+    }
+  else if (A->size1 < A->size2)
+    {
+      return svd_wide (A, NULL, Q, S, NULL, SVD_JACOBI);
     }
   else
     {
@@ -940,4 +1000,289 @@ gsl_linalg_SV_decomp_jacobi (gsl_matrix * A, gsl_matrix * Q, gsl_vector * S)
 
       return GSL_SUCCESS;
     }
+}
+
+/*********************************************************
+ *                 INTERNAL ROUTINES                     *
+ *********************************************************/
+
+/*
+svd_bidiag_iterate()
+  Implicit QR iteration on an upper bidiagonal matrix B = (S, f)
+
+Inputs: S - diagonal of B, length N >= 2; on output, the singular values
+            (not sorted, and of either sign)
+        f - superdiagonal of B, length N-1; destroyed
+        U - matrix with N columns, updated by the left rotations
+            (U <= U G), or NULL
+        V - matrix with N columns, updated by the right rotations, or NULL
+        C - matrix with N rows, updated by the left rotations
+            (C <= G^T C), or NULL
+
+Return: success/error
+*/
+
+static int
+svd_bidiag_iterate (gsl_vector * S, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matrix * C)
+{
+  const size_t N = S->size;
+  size_t a, b, i, iter;
+
+  /* apply reduction steps to B=(S,Sd) */
+
+  chop_small_elements (S, f);
+
+  /* Progressively reduce the matrix until it is diagonal */
+
+  b = N - 1;
+  iter = 0;
+
+  while (b > 0)
+    {
+      double fbm1 = gsl_vector_get (f, b - 1);
+
+      if (fbm1 == 0.0 || gsl_isnan (fbm1))
+        {
+          b--;
+          continue;
+        }
+
+      /* Find the largest unreduced block (a,b) starting from b
+         and working backwards */
+
+      a = b - 1;
+
+      while (a > 0)
+        {
+          double fam1 = gsl_vector_get (f, a - 1);
+
+          if (fam1 == 0.0 || gsl_isnan (fam1))
+            {
+              break;
+            }
+
+          a--;
+        }
+
+      iter++;
+
+      if (iter > 100 * N) 
+        {
+          GSL_ERROR("SVD decomposition failed to converge", GSL_EMAXITER);
+        }
+
+      {
+        const size_t n_block = b - a + 1;
+        gsl_vector_view S_block = gsl_vector_subvector (S, a, n_block);
+        gsl_vector_view f_block = gsl_vector_subvector (f, a, n_block - 1);
+
+        gsl_matrix_view U_block, V_block, C_block;
+        gsl_matrix * Ub = NULL, * Vb = NULL, * Cb = NULL;
+
+        int rescale = 0;
+        double scale = 1; 
+        double norm = 0;
+
+        /* Find the maximum absolute values of the diagonal and subdiagonal */
+
+        for (i = 0; i < n_block; i++) 
+          {
+            double s_i = gsl_vector_get (&S_block.vector, i);
+            double a = fabs(s_i);
+            if (a > norm) norm = a;
+          }
+
+        for (i = 0; i < n_block - 1; i++) 
+          {
+            double f_i = gsl_vector_get (&f_block.vector, i);
+            double a = fabs(f_i);
+            if (a > norm) norm = a;
+          }
+
+        /*
+         * Temporarily scale the submatrix if necessary. The shift of the
+         * QR step (trailing_eigenvalue()) is computed from products of
+         * four elements, which overflow for elements above
+         * DBL_MAX^(1/4) ~ 1e77 and lose their accuracy to underflow for
+         * small elements, so the block is scaled to a norm of order 1,
+         * by a power of 2 (no rounding errors)
+         */
+
+        if ((norm > GSL_ROOT4_DBL_MAX / 16.0 ||
+             norm < GSL_ROOT4_DBL_MIN / GSL_DBL_EPSILON) && norm > 0 && gsl_finite (norm))
+          {
+            int e;
+
+            frexp (norm, &e);
+
+            /* 1 / scale must not overflow for subnormal elements */
+            if (e < -1000)
+              e = -1000;
+
+            scale = ldexp (1.0, e);
+            rescale = 1;
+          }
+
+        if (rescale) 
+          {
+            gsl_blas_dscal(1.0 / scale, &S_block.vector);
+            gsl_blas_dscal(1.0 / scale, &f_block.vector);
+          }
+
+        /* Perform the implicit QR step */
+
+        if (U != NULL)
+          {
+            U_block = gsl_matrix_submatrix (U, 0, a, U->size1, n_block);
+            Ub = &U_block.matrix;
+          }
+
+        if (V != NULL)
+          {
+            V_block = gsl_matrix_submatrix (V, 0, a, V->size1, n_block);
+            Vb = &V_block.matrix;
+          }
+
+        if (C != NULL)
+          {
+            C_block = gsl_matrix_submatrix (C, a, 0, n_block, C->size2);
+            Cb = &C_block.matrix;
+          }
+
+        qrstep (&S_block.vector, &f_block.vector, Ub, Vb, Cb);
+        /* remove any small off-diagonal elements */
+
+        chop_small_elements (&S_block.vector, &f_block.vector);
+
+        /* Undo the scaling if needed */
+
+        if (rescale)
+          {
+            gsl_blas_dscal(scale, &S_block.vector);
+            gsl_blas_dscal(scale, &f_block.vector);
+          }
+      }
+
+    }
+
+  return GSL_SUCCESS;
+}
+
+/*
+svd_wide()
+  SVD of an M-by-N matrix A with M < N, from the SVD of the tall matrix
+A^T = U' S' V'^T: A = V' S' U'^T, so U = V' and the first M columns of
+V are U'. The remaining N - M columns of V are completed to an orthonormal
+basis of the null space of A from the QR decomposition of U'.
+
+Inputs: A      - on input, M-by-N matrix; on output, U in its first M
+                 columns and zero in the others
+        X      - workspace of SVD_MODIFIED, N-by-N; otherwise NULL
+        V      - (output) N-by-N orthogonal matrix
+        S      - (output) singular values, length N; S_i = 0 for i >= M
+        work   - workspace of SVD_GOLUB_REINSCH and SVD_MODIFIED, length N;
+                 otherwise NULL
+        method - SVD_GOLUB_REINSCH, SVD_MODIFIED or SVD_JACOBI
+
+Return: success/error
+
+Notes:
+1) No memory is allocated: A^T is factored in the first M columns of V,
+V' is stored in the first M columns of A, and the Householder scalars of
+the QR decomposition in column M of A (which exists, since M < N)
+
+2) U' = Q R with R upper triangular and |R_ii| = 1 (to rounding), as U'
+has orthonormal columns; column i of V is taken to be Q(:,i) = R_ii U'(:,i)
+and column i of U is multiplied by R_ii accordingly
+
+3) With SVD_JACOBI the columns of U' of singular values which should be
+zero (rank deficient A) are not accurate, and A = U S V^T then holds to
+about the error of those singular values (as for tall matrices)
+*/
+
+static int
+svd_wide (gsl_matrix * A, gsl_matrix * X, gsl_matrix * V, gsl_vector * S,
+          gsl_vector * work, const int method)
+{
+  const size_t M = A->size1;
+  const size_t N = A->size2;
+  gsl_matrix_view AT = gsl_matrix_submatrix (V, 0, 0, N, M);
+  gsl_matrix_view U = gsl_matrix_submatrix (A, 0, 0, M, M);
+  gsl_vector_view s = gsl_vector_subvector (S, 0, M);
+  gsl_vector_view tau = gsl_matrix_column (A, M);
+  int status;
+  size_t i, k;
+
+  gsl_matrix_transpose_memcpy (&AT.matrix, A);
+
+  /* A^T = U' S' V'^T, U' in the first M columns of V, V' in U */
+  if (method == SVD_GOLUB_REINSCH)
+    {
+      gsl_vector_view w = gsl_vector_subvector (work, 0, M);
+      status = gsl_linalg_SV_decomp (&AT.matrix, &U.matrix, &s.vector, &w.vector);
+    }
+  else if (method == SVD_MODIFIED)
+    {
+      gsl_vector_view w = gsl_vector_subvector (work, 0, M);
+      gsl_matrix_view Xm = gsl_matrix_submatrix (X, 0, 0, M, M);
+      status = gsl_linalg_SV_decomp_mod (&AT.matrix, &Xm.matrix, &U.matrix, &s.vector, &w.vector);
+    }
+  else
+    {
+      status = gsl_linalg_SV_decomp_jacobi (&AT.matrix, &U.matrix, &s.vector);
+    }
+
+  if (status)
+    return status;
+
+  /* U' = Q R, R(i,i) = +/-1; column i of U := R(i,i) * column i of U */
+  gsl_linalg_QR_decomp (&AT.matrix, &tau.vector);
+
+  for (i = 0; i < M; ++i)
+    {
+      if (gsl_matrix_get (V, i, i) < 0.0)
+        {
+          gsl_vector_view ui = gsl_matrix_column (&U.matrix, i);
+          gsl_vector_scale (&ui.vector, -1.0);
+        }
+    }
+
+  /* V := Q, generated in place from the Householder vectors in V(:,0:M-1) */
+  {
+    gsl_matrix_view V2 = gsl_matrix_submatrix (V, 0, M, N, N - M);
+
+    gsl_matrix_set_zero (&V2.matrix);
+    for (k = 0; k < N - M; ++k)
+      gsl_matrix_set (V, M + k, M + k, 1.0);
+  }
+
+  for (i = M; i-- > 0; )
+    {
+      const double ti = gsl_vector_get (&tau.vector, i);
+      gsl_vector_view vi = gsl_matrix_subcolumn (V, i, i, N - i);
+      gsl_matrix_view m = gsl_matrix_submatrix (V, i, i + 1, N - i, N - i - 1);
+
+      /* apply H_i to the columns i+1:N-1 generated so far */
+      gsl_linalg_householder_hm (ti, &vi.vector, &m.matrix);
+
+      /* column i of Q = H_i e_i */
+      for (k = i + 1; k < N; ++k)
+        gsl_matrix_set (V, k, i, -ti * gsl_matrix_get (V, k, i));
+
+      gsl_matrix_set (V, i, i, 1.0 - ti);
+
+      for (k = 0; k < i; ++k)
+        gsl_matrix_set (V, k, i, 0.0);
+    }
+
+  /* zero singular values and columns of U beyond M */
+  {
+    gsl_matrix_view A2 = gsl_matrix_submatrix (A, 0, M, M, N - M);
+    gsl_vector_view s2 = gsl_vector_subvector (S, M, N - M);
+
+    gsl_matrix_set_zero (&A2.matrix);
+    gsl_vector_set_zero (&s2.vector);
+  }
+
+  return GSL_SUCCESS;
 }

@@ -1,0 +1,272 @@
+/* tsqr/test.c
+ *
+ * Copyright (C) 2026 Patrick Alken
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or (at
+ * your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA.
+ */
+
+#include <config.h>
+#include <stdlib.h>
+#include <math.h>
+#include <gsl/gsl_math.h>
+#include <gsl/gsl_errno.h>
+#include <gsl/gsl_test.h>
+#include <gsl/gsl_ieee_utils.h>
+#include <gsl/gsl_rng.h>
+#include <gsl/gsl_blas.h>
+#include <gsl/gsl_linalg.h>
+#include <gsl/gsl_tsqr.h>
+
+static void
+random_matrix (gsl_matrix * m, gsl_rng * r)
+{
+  size_t i, j;
+
+  for (i = 0; i < m->size1; ++i)
+    for (j = 0; j < m->size2; ++j)
+      gsl_matrix_set (m, i, j, 2.0 * gsl_rng_uniform (r) - 1.0);
+}
+
+/* accumulate rows i0:i0+M-1 of AB into w in blocks of nb rows */
+static int
+accumulate_rows (const gsl_matrix * AB, const size_t i0, const size_t M, const size_t nb,
+                 gsl_tsqr_workspace * w)
+{
+  int s = 0;
+  size_t i;
+
+  for (i = i0; i < i0 + M; i += nb)
+    {
+      const size_t m = GSL_MIN (nb, i0 + M - i);
+      gsl_matrix_const_view src = gsl_matrix_const_submatrix (AB, i, 0, m, AB->size2);
+      gsl_matrix * blk = gsl_matrix_alloc (m, AB->size2);
+
+      gsl_matrix_memcpy (blk, &src.matrix);
+      s += gsl_tsqr_accumulate (blk, w);
+      gsl_matrix_free (blk);
+    }
+
+  return s;
+}
+
+/*
+compare the factor of w with the direct QR decomposition of AB (M >= N+k),
+up to the signs of its rows, and the solutions and residual norms with
+those of the direct least squares solutions
+*/
+static int
+check_factor (const gsl_matrix * AB, const size_t N, const size_t k, const gsl_tsqr_workspace * w,
+              const double tol, const char * desc)
+{
+  int s = 0;
+  const size_t M = AB->size1;
+  const size_t pk = N + k;
+  const gsl_matrix * Rt = gsl_tsqr_matrix_ptr (w);
+  gsl_matrix * QR = gsl_matrix_alloc (M, pk);
+  gsl_matrix * T = gsl_matrix_alloc (pk, pk);
+  double scale = 0.0;
+  size_t i, j;
+
+  gsl_test (gsl_tsqr_nrows (w) != M, "%s nrows %lu", desc, (unsigned long) gsl_tsqr_nrows (w));
+
+  gsl_matrix_memcpy (QR, AB);
+  gsl_linalg_QR_decomp_r (QR, T);
+
+  for (i = 0; i < pk; ++i)
+    for (j = i; j < pk; ++j)
+      scale = GSL_MAX (scale, fabs (gsl_matrix_get (QR, i, j)));
+
+  for (i = 0; i < pk; ++i)
+    {
+      for (j = 0; j < pk; ++j)
+        {
+          const double rij = gsl_matrix_get (Rt, i, j);
+
+          if (j < i)
+            {
+              gsl_test (rij != 0.0, "%s R~(%lu,%lu) = %g below the diagonal", desc, (unsigned long) i, (unsigned long) j, rij);
+              s += (rij != 0.0);
+            }
+          else
+            {
+              const double ref = fabs (gsl_matrix_get (QR, i, j));
+              int bad = !(fabs (fabs (rij) - ref) <= tol * scale);
+
+              gsl_test (bad, "%s |R~(%lu,%lu)| %.12e vs QR %.12e", desc, (unsigned long) i, (unsigned long) j, fabs (rij), ref);
+              s += bad;
+            }
+        }
+    }
+
+  /* least squares solutions and residual norms, against QR_lssolve_r */
+  if (k > 0)
+    {
+      gsl_matrix_view A = gsl_matrix_submatrix ((gsl_matrix *) AB, 0, 0, M, N);
+      gsl_matrix * QRA = gsl_matrix_alloc (M, N);
+      gsl_matrix * TA = gsl_matrix_alloc (N, N);
+      gsl_vector * xr = gsl_vector_alloc (M);
+      gsl_vector * work = gsl_vector_alloc (N);
+      gsl_vector * x = gsl_vector_alloc (N);
+
+      gsl_matrix_memcpy (QRA, &A.matrix);
+      gsl_linalg_QR_decomp_r (QRA, TA);
+
+      for (j = 0; j < k; ++j)
+        {
+          gsl_vector_const_view b = gsl_matrix_const_column (AB, N + j);
+          gsl_vector_view x0 = gsl_vector_subvector (xr, 0, N);
+          gsl_vector_view z = gsl_vector_subvector (xr, N, M - N);
+          double rnorm, rnorm0;
+          double xnorm;
+          size_t l;
+          int status;
+
+          gsl_linalg_QR_lssolve_r (QRA, TA, &b.vector, xr, work);
+          rnorm0 = (M > N) ? gsl_blas_dnrm2 (&z.vector) : 0.0;
+
+          status = gsl_tsqr_solve (j, x, &rnorm, w);
+          gsl_test (status, "%s solve status rhs %lu", desc, (unsigned long) j);
+          s += status;
+
+          xnorm = gsl_blas_dnrm2 (&x0.vector);
+          for (l = 0; l < N; ++l)
+            {
+              int bad = !(fabs (gsl_vector_get (x, l) - gsl_vector_get (&x0.vector, l)) <= tol * xnorm);
+              gsl_test (bad, "%s x(%lu) rhs %lu: %.12e vs %.12e", desc, (unsigned long) l, (unsigned long) j,
+                        gsl_vector_get (x, l), gsl_vector_get (&x0.vector, l));
+              s += bad;
+            }
+
+          gsl_test_abs (rnorm, rnorm0, tol * scale, "%s rnorm rhs %lu", desc, (unsigned long) j);
+          gsl_test_abs (gsl_tsqr_rnorm (j, w), rnorm0, tol * scale, "%s gsl_tsqr_rnorm rhs %lu", desc, (unsigned long) j);
+        }
+
+      gsl_matrix_free (QRA);
+      gsl_matrix_free (TA);
+      gsl_vector_free (xr);
+      gsl_vector_free (work);
+      gsl_vector_free (x);
+    }
+
+  gsl_matrix_free (QR);
+  gsl_matrix_free (T);
+
+  return s;
+}
+
+static int
+test_tsqr (const size_t M, const size_t N, const size_t k, gsl_rng * r)
+{
+  int s = 0;
+  const size_t blocks[] = { 1, 3, 50, 100000 };
+  const double tol = 1.0e4 * M * GSL_DBL_EPSILON;
+  gsl_matrix * AB = gsl_matrix_alloc (M, N + k);
+  gsl_tsqr_workspace * w = gsl_tsqr_alloc (N, k);
+  gsl_tsqr_workspace * w2 = gsl_tsqr_alloc (N, k);
+  char desc[256];
+  size_t b;
+
+  random_matrix (AB, r);
+
+  for (b = 0; b < sizeof (blocks) / sizeof (blocks[0]); ++b)
+    {
+      gsl_tsqr_reset (w);
+      s += accumulate_rows (AB, 0, M, blocks[b], w);
+      sprintf (desc, "tsqr M=%lu N=%lu k=%lu rows per block %lu", (unsigned long) M, (unsigned long) N, (unsigned long) k, (unsigned long) blocks[b]);
+      s += check_factor (AB, N, k, w, tol, desc);
+    }
+
+  /* two workspaces, merged */
+  {
+    const size_t n1 = M / 3;
+
+    gsl_tsqr_reset (w);
+    s += accumulate_rows (AB, 0, n1, 7, w);
+    s += accumulate_rows (AB, n1, M - n1, 11, w2);
+    s += gsl_tsqr_merge (w, w2);
+    sprintf (desc, "tsqr merge M=%lu N=%lu k=%lu", (unsigned long) M, (unsigned long) N, (unsigned long) k);
+    s += check_factor (AB, N, k, w, tol, desc);
+    gsl_test (gsl_tsqr_nrows (w2) != 0, "%s: w2 reset", desc);
+  }
+
+  /* set: copy the factor into another workspace */
+  {
+    s += gsl_tsqr_set (gsl_tsqr_matrix_ptr (w), gsl_tsqr_nrows (w), w2);
+    sprintf (desc, "tsqr set M=%lu N=%lu k=%lu", (unsigned long) M, (unsigned long) N, (unsigned long) k);
+    s += check_factor (AB, N, k, w2, tol, desc);
+  }
+
+  gsl_matrix_free (AB);
+  gsl_tsqr_free (w);
+  gsl_tsqr_free (w2);
+
+  return s;
+}
+
+/* fewer rows than parameters: R is singular */
+static void
+test_tsqr_singular (gsl_rng * r)
+{
+  const size_t N = 10;
+  gsl_matrix * AB = gsl_matrix_alloc (N - 3, N + 1);
+  gsl_tsqr_workspace * w = gsl_tsqr_alloc (N, 1);
+  gsl_vector * x = gsl_vector_alloc (N);
+  gsl_error_handler_t * old = gsl_set_error_handler_off ();
+  double rnorm;
+  int status;
+
+  random_matrix (AB, r);
+  gsl_tsqr_accumulate (AB, w);
+
+  status = gsl_tsqr_solve (0, x, &rnorm, w);
+  gsl_test (status != GSL_ESING, "tsqr solve with fewer rows than parameters returns GSL_ESING");
+
+  status = gsl_tsqr_solve (1, x, &rnorm, w);
+  gsl_test (status != GSL_EINVAL, "tsqr solve with rhs index k returns GSL_EINVAL");
+
+  gsl_set_error_handler (old);
+
+  gsl_matrix_free (AB);
+  gsl_tsqr_free (w);
+  gsl_vector_free (x);
+}
+
+int
+main (void)
+{
+  gsl_rng * r = gsl_rng_alloc (gsl_rng_default);
+  const size_t ps[] = { 1, 2, 5, 13, 31, 33, 70 };
+  const size_t ks[] = { 0, 1, 3 };
+  size_t i, j;
+
+  gsl_ieee_env_setup ();
+
+  for (i = 0; i < sizeof (ps) / sizeof (ps[0]); ++i)
+    {
+      for (j = 0; j < sizeof (ks) / sizeof (ks[0]); ++j)
+        {
+          const size_t N = ps[i], k = ks[j];
+
+          test_tsqr (N + k, N, k, r);           /* square factor */
+          test_tsqr (3 * (N + k) + 7, N, k, r); /* tall */
+        }
+    }
+
+  test_tsqr_singular (r);
+
+  gsl_rng_free (r);
+
+  exit (gsl_test_summary ());
+}

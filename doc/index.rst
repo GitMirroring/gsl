@@ -49,6 +49,8 @@ GNU Scientific Library
    multiroots.rst
    multimin.rst
    lls.rst
+   tsqr.rst
+   regls.rst
    nls.rst
    bspline.rst
    spmatrix.rst

@@ -206,6 +206,8 @@ gsl_linalg_SV_lssolve (const double lambda,
 
 int gsl_linalg_SV_leverage(const gsl_matrix *U, gsl_vector *h);
 
+int gsl_linalg_SV_values (gsl_matrix * A, gsl_matrix * B, gsl_vector * S, gsl_vector * work);
+
 
 /* LU Decomposition, Gaussian elimination with partial pivoting
  */

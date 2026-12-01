@@ -1,0 +1,128 @@
+.. index::
+   single: TSQR
+   single: least squares, large systems
+   single: QR decomposition, sequential (TSQR)
+
+***************************
+Sequential QR Accumulation
+***************************
+
+This chapter describes routines for accumulating the :math:`QR`
+decomposition of a least squares system one block of rows at a time, with
+the sequential TSQR algorithm (Demmel et al., 2008). Only a small triangular
+factor is stored, of size independent of the number of rows, so systems far
+too large to fit in memory can be processed. Factors accumulated separately,
+for example from different parts of the data or in different threads of the
+caller, can be merged. The accumulated factor gives the least squares
+solution directly, and is the input of the regularization routines of
+:ref:`chap_regls`.
+
+The functions described in this chapter are declared in the header file
+:file:`gsl_tsqr.h`.
+
+Overview
+========
+
+For a system with :math:`N` parameters and :math:`k` right hand sides,
+the rows :math:`[ A \; B ]` (:math:`A` with :math:`N` columns, :math:`B`
+with :math:`k`) are folded into the :math:`(N+k)`-by-:math:`(N+k)` upper
+triangular factor
+
+.. only:: not texinfo
+
+   .. math:: \tilde{R} = \begin{pmatrix} R & Q^T B \\ 0 & R_r \end{pmatrix}
+
+.. only:: texinfo
+
+   ::
+
+      R~ = [ R   Q^T B ]  N
+           [ 0    R_r  ]  k
+
+of all the rows so far. :math:`R` is the triangular factor of :math:`A`,
+:math:`Q^T B` the first :math:`N` rows of :math:`Q^T B`, and :math:`R_r`
+the triangular factor of the residual matrix :math:`B - A X` of the least
+squares solution :math:`X`: the norm of column :math:`j` of :math:`R_r` is
+the residual norm of right hand side :math:`j`. Each block is folded in with
+the blocked triangle-on-top-of-rectangle factorization
+:func:`gsl_linalg_QR_UR_decomp`, and blocks may have any number of rows,
+also fewer than :math:`N+k`.
+
+The workspace
+=============
+
+.. type:: gsl_tsqr_workspace
+
+   This workspace holds the accumulated factor and the number of rows.
+
+.. function:: gsl_tsqr_workspace * gsl_tsqr_alloc (const size_t N, const size_t k)
+
+   This function allocates a workspace for :math:`N \ge 1` parameters and
+   :math:`k \ge 0` right hand sides. Its size is :math:`O((N+k)^2)`.
+
+.. function:: void gsl_tsqr_free (gsl_tsqr_workspace * w)
+
+   This function frees the memory associated with the workspace :data:`w`.
+
+.. function:: int gsl_tsqr_reset (gsl_tsqr_workspace * w)
+
+   This function resets the workspace :data:`w` to contain no rows.
+
+Accumulating rows
+=================
+
+.. function:: int gsl_tsqr_accumulate (gsl_matrix * AB, gsl_tsqr_workspace * w)
+
+   This function folds the :math:`n` rows of the :math:`n`-by-:math:`(N+k)`
+   matrix :data:`AB` (the rows :math:`[ A \; B ]`) into the factor. The
+   matrix :data:`AB` is overwritten. Row weights are applied by multiplying
+   each row by the square root of its weight before it is added.
+
+.. function:: int gsl_tsqr_merge (gsl_tsqr_workspace * w1, gsl_tsqr_workspace * w2)
+
+   This function folds the factor of :data:`w2` into :data:`w1`, which then
+   holds the factor of the rows added to either workspace; :data:`w2` is
+   reset. The workspaces must have the same :math:`N` and :math:`k`, and
+   must be different. This function performs no threading itself; it allows
+   a caller to accumulate in several workspaces, e.g. in parallel threads,
+   and to combine them.
+
+.. function:: int gsl_tsqr_set (const gsl_matrix * R, const size_t nrows, gsl_tsqr_workspace * w)
+
+   This function sets the factor of :data:`w` to the upper triangle of the
+   :math:`(N+k)`-by-:math:`(N+k)` matrix :data:`R`, accumulated from
+   :data:`nrows` rows, for example a factor saved earlier. The strict lower
+   triangle of :data:`R` is not referenced.
+
+Results
+=======
+
+.. function:: const gsl_matrix * gsl_tsqr_matrix_ptr (const gsl_tsqr_workspace * w)
+
+   This function returns a pointer to the :math:`(N+k)`-by-:math:`(N+k)`
+   factor :math:`\tilde{R}`, which is zero below the diagonal.
+
+.. function:: size_t gsl_tsqr_nrows (const gsl_tsqr_workspace * w)
+
+   This function returns the number of rows accumulated.
+
+.. function:: double gsl_tsqr_rnorm (const size_t i, const gsl_tsqr_workspace * w)
+
+   This function returns the residual norm :math:`\| B_i - A x \|` of the least
+   squares solution for right hand side :math:`i < k`.
+
+.. function:: int gsl_tsqr_solve (const size_t i, gsl_vector * x, double * rnorm, const gsl_tsqr_workspace * w)
+
+   This function computes the least squares solution :data:`x` of
+   :math:`A x = B_i` for right hand side :math:`i < k`, by solving
+   :math:`R x = (Q^T B)_i`, and its residual norm :data:`rnorm`. It returns
+   :macro:`GSL_ESING` if fewer than :math:`N` rows were accumulated or
+   :math:`R` has a zero diagonal element. For ill-conditioned or
+   underdetermined systems, use the regularized solutions of
+   :ref:`chap_regls`.
+
+References
+==========
+
+* J. Demmel, L. Grigori, M. F. Hoemmen and J. Langou, Communication-optimal
+  parallel and sequential QR and LU factorizations, UCB/EECS-2008-89, 2008.

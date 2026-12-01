@@ -167,14 +167,39 @@ create_schur (double d0, double f0, double d1, double * c, double * s)
     }
 }
 
+/*
+ * The routines below apply the rotations of the bidiagonal SVD iteration to
+ * the columns of U and V, and to the rows of C (C <= G^T C for each
+ * rotation U <= U G). Each of U, V and C may be NULL, in which case it is
+ * not updated.
+ */
+
 static void
-svd2 (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V)
+svd_rot_rows (gsl_matrix * C, const size_t p, const size_t q, const double c, const double s)
+{
+  if (C != NULL)
+    {
+      const size_t K = C->size2;
+      size_t j;
+
+      for (j = 0; j < K; j++)
+        {
+          double Cpj = gsl_matrix_get (C, p, j);
+          double Cqj = gsl_matrix_get (C, q, j);
+          gsl_matrix_set (C, p, j, c * Cpj - s * Cqj);
+          gsl_matrix_set (C, q, j, s * Cpj + c * Cqj);
+        }
+    }
+}
+
+static void
+svd2 (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matrix * C)
 {
   size_t i;
   double c, s, a11, a12, a21, a22;
 
-  const size_t M = U->size1;
-  const size_t N = V->size1;
+  const size_t M = (U != NULL) ? U->size1 : 0;
+  const size_t N = (V != NULL) ? V->size1 : 0;
 
   double d0 = gsl_vector_get (d, 0);
   double f0 = gsl_vector_get (f, 0);
@@ -203,9 +228,12 @@ svd2 (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V)
           gsl_matrix_set (U, i, 1, s * Uip + c * Uiq);
         }
 
+      svd_rot_rows (C, 0, 1, c, s);
+
       /* Compute V <= V X */
 
-      gsl_matrix_swap_columns (V, 0, 1);
+      if (V != NULL)
+        gsl_matrix_swap_columns (V, 0, 1);
 
       return;
     }
@@ -270,7 +298,8 @@ svd2 (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V)
 
           /* V <= V X */
 
-          gsl_matrix_swap_columns(V, 0, 1);
+          if (V != NULL)
+            gsl_matrix_swap_columns(V, 0, 1);
         } 
 
       gsl_linalg_givens (a11, a21, &c, &s);
@@ -291,16 +320,18 @@ svd2 (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V)
           gsl_matrix_set (U, i, 1, s * Uip + c * Uiq);
         }
 
+      svd_rot_rows (C, 0, 1, c, s);
+
       return;
     }
 }
 
 
 static void
-chase_out_intermediate_zero (gsl_vector * d, gsl_vector * f, gsl_matrix * U, size_t k0)
+chase_out_intermediate_zero (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * C, size_t k0)
 {
 #if !USE_BLAS
-  const size_t M = U->size1;
+  const size_t M = (U != NULL) ? U->size1 : 0;
 #endif
   const size_t n = d->size;
   double c, s;
@@ -316,7 +347,10 @@ chase_out_intermediate_zero (gsl_vector * d, gsl_vector * f, gsl_matrix * U, siz
       
       /* Compute U <= U G */
 
+      svd_rot_rows (C, k0, k + 1, c, s);
+
 #ifdef USE_BLAS
+      if (U != NULL)
       {
         gsl_vector_view Uk0 = gsl_matrix_column(U,k0);
         gsl_vector_view Ukp1 = gsl_matrix_column(U,k+1);
@@ -358,7 +392,7 @@ static void
 chase_out_trailing_zero (gsl_vector * d, gsl_vector * f, gsl_matrix * V)
 {
 #if !USE_BLAS
-  const size_t N = V->size1;
+  const size_t N = (V != NULL) ? V->size1 : 0;
 #endif
   const size_t n = d->size;
   double c, s;
@@ -375,6 +409,7 @@ chase_out_trailing_zero (gsl_vector * d, gsl_vector * f, gsl_matrix * V)
       /* Compute V <= V G where G = [c, s ; -s, c] */
 
 #ifdef USE_BLAS
+      if (V != NULL)
       {
         gsl_vector_view Vp = gsl_matrix_column(V,k);
         gsl_vector_view Vq = gsl_matrix_column(V,n-1);
@@ -413,11 +448,11 @@ chase_out_trailing_zero (gsl_vector * d, gsl_vector * f, gsl_matrix * V)
 }
 
 static void
-qrstep (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V)
+qrstep (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matrix * C)
 {
 #if !USE_BLAS
-  const size_t M = U->size1;
-  const size_t N = V->size1;
+  const size_t M = (U != NULL) ? U->size1 : 0;
+  const size_t N = (V != NULL) ? V->size1 : 0;
 #endif
   const size_t n = d->size;
   double y, z;
@@ -431,7 +466,7 @@ qrstep (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V)
 
   if (n == 2)
     {
-      svd2 (d, f, U, V);
+      svd2 (d, f, U, V, C);
       return;
     }
 
@@ -443,7 +478,7 @@ qrstep (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V)
       
       if (d_i == 0.0)
         {
-          chase_out_intermediate_zero (d, f, U, i);
+          chase_out_intermediate_zero (d, f, U, C, i);
           return;
         }
     }
@@ -495,6 +530,7 @@ qrstep (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V)
       /* Compute V <= V G */
 
 #ifdef USE_BLAS
+      if (V != NULL)
       {
         gsl_vector_view Vk = gsl_matrix_column(V,k);
         gsl_vector_view Vkp1 = gsl_matrix_column(V,k+1);
@@ -549,7 +585,10 @@ qrstep (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V)
 
       /* Compute U <= U G */
 
+      svd_rot_rows (C, k, k + 1, c, s);
+
 #ifdef USE_BLAS
+      if (U != NULL)
       {
         gsl_vector_view Uk = gsl_matrix_column(U,k);
         gsl_vector_view Ukp1 = gsl_matrix_column(U,k+1);

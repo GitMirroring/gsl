@@ -1333,10 +1333,19 @@ Mathematically, the "full" SVD is defined with :math:`U` as an
 :math:`M`-by-:math:`M` orthogonal matrix and :math:`S` as an
 :math:`M`-by-:math:`N` diagonal matrix (with additional rows of zeros).
 
+The routines below also accept "wide" matrices with :math:`M < N`. Then only
+the first :math:`M` singular values can be nonzero: on output
+:math:`S_i = 0` and column :math:`i` of :math:`U` is zero for :math:`i \ge M`,
+:math:`V` is still an :math:`N`-by-:math:`N` orthogonal matrix, and its last
+:math:`N - M` columns are an orthonormal basis of the null space of
+:math:`A`. The decomposition is computed from the SVD of :math:`A^T`, without
+additional memory. :func:`gsl_linalg_SV_solve` then gives the minimum norm
+solution of an underdetermined system.
+
 .. function:: int gsl_linalg_SV_decomp (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_vector * work)
 
    This function factorizes the :math:`M`-by-:math:`N` matrix :data:`A` into
-   the singular value decomposition :math:`A = U S V^T` for :math:`M \ge N`.
+   the singular value decomposition :math:`A = U S V^T`.
    On output the matrix :data:`A` is replaced by
    :math:`U`. The diagonal elements of the singular value matrix :math:`S`
    are stored in the vector :data:`S`. The singular values are non-negative
@@ -1360,10 +1369,33 @@ Mathematically, the "full" SVD is defined with :math:`U` as an
 .. function:: int gsl_linalg_SV_decomp_jacobi (gsl_matrix * A, gsl_matrix * V, gsl_vector * S)
 
    This function computes the SVD of the :math:`M`-by-:math:`N` matrix :data:`A`
-   using one-sided Jacobi orthogonalization for :math:`M \ge N`.
+   using one-sided Jacobi orthogonalization.
    The Jacobi method can compute singular values to higher
    relative accuracy than Golub-Reinsch algorithms (see references for
    details).
+
+.. index:: singular values
+
+.. function:: int gsl_linalg_SV_values (gsl_matrix * A, gsl_matrix * B, gsl_vector * S, gsl_vector * work)
+
+   This function computes the singular values of the :math:`M`-by-:math:`N`
+   matrix :data:`A`, :math:`M \ge N`, without the singular vectors. They are
+   stored in decreasing order in :data:`S`, and :data:`A` is destroyed. The
+   vector :data:`work` of length :data:`N` is additional working space.
+
+   If :data:`B` is not :code:`NULL`, it is an :math:`M`-by-:math:`K` matrix
+   of right hand sides, and its first :math:`N` rows are replaced by
+   :math:`U^T B`, where :math:`A = U S V^T`; the norm of rows :math:`N` to
+   :math:`M-1` of column :math:`j` is the residual norm of the least squares
+   problem :math:`\min_x \| A x - B_j \|`. The singular values and
+   :math:`U^T B` are what is needed, for example, for the filter factors,
+   residual norms and solution norms of regularized least squares problems.
+
+   The matrix is reduced to bidiagonal form, and the rotations of the
+   iteration on the bidiagonal matrix are applied to the rows of :data:`B`
+   instead of being accumulated in :math:`U` and :math:`V`. This is much
+   faster than :func:`gsl_linalg_SV_decomp` for larger matrices, which
+   spends most of its time on the singular vectors.
 
 .. function:: int gsl_linalg_SV_solve (const gsl_matrix * U, const gsl_matrix * V, const gsl_vector * S, const gsl_vector * b, gsl_vector * x)
 

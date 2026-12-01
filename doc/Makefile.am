@@ -123,6 +123,8 @@ rst_files =                            \
   intro.rst                            \
   linalg.rst                           \
   lls.rst                              \
+  tsqr.rst                             \
+  regls.rst                            \
   math.rst                             \
   min.rst                              \
   montecarlo.rst                       \
