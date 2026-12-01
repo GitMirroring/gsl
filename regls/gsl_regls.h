@@ -171,6 +171,117 @@ int gsl_regls_ml_max (const gsl_regls_noise_type noise, const double sigma,
                       const gsl_vector * lambda, double * lambda_max, double * logml_max,
                       int * edge, gsl_regls_workspace * w);
 
+/*
+ * Complex regularized least squares, as gsl_regls_workspace: X, y, R, z,
+ * L, x0 and x complex; lambda, the weights, diag(L), the norms and the
+ * singular values real
+ */
+typedef struct
+{
+  size_t N;
+  size_t M;
+  double rho;
+  gsl_matrix_complex * R;
+  gsl_vector_complex * z;
+  int set;
+
+  size_t nrhs;
+  size_t irhs;
+  size_t krhs;
+  gsl_matrix_complex * Z;
+  gsl_vector * rhos;
+  gsl_matrix_complex * HZ;
+  gsl_matrix_complex * Beta;
+
+  gsl_regls_L_type L_type;
+  gsl_vector * Ldiag;
+  gsl_matrix_complex * L;
+
+  gsl_vector_complex * x0;
+  int prior;
+
+  size_t Lrows;
+
+  int K_valid;
+  int sf_valid;
+  int sf_full;
+  size_t ns;
+  size_t nnull;
+  gsl_matrix_complex * K;   /* QR decomposition of L^H and factor G, N-by-N */
+  gsl_matrix_complex * KT;  /* block reflector factors of K, nb-by-N */
+  size_t nK;
+  int G_trans;              /* 1 if G is the conjugate transpose of the triangle stored in K */
+  gsl_permutation * perm;
+  gsl_matrix_complex * H;
+  gsl_vector_complex * Htau;
+
+  int svd_valid;
+  int svd_full;
+  gsl_vector_complex * zeff;
+  gsl_vector_complex * hz;
+  gsl_matrix_complex * V;
+  gsl_vector * S;
+  gsl_vector_complex * beta;   /* U^H ys, length N */
+  gsl_vector * babs;           /* |beta|, length N */
+
+  int fac_valid;
+  int fac_singular;
+  double fac_lambda;
+
+  gsl_matrix_complex * W;      /* workspace, (N+1)-by-(N+1) */
+  gsl_matrix_complex * SVwork; /* workspace of the SVD functions, nb-by-(6*N+2+krhs) */
+  gsl_matrix_complex * T;      /* block reflector, nb-by-(N+1) */
+  gsl_matrix_complex * AB;     /* block of rows, nrows-by-(N+1) */
+  gsl_vector_complex * work;   /* length N */
+  gsl_vector_complex * work2;  /* length N */
+  gsl_vector * rwork;          /* length 6*N */
+} gsl_regls_complex_workspace;
+
+gsl_regls_complex_workspace * gsl_regls_complex_alloc (const size_t N);
+void gsl_regls_complex_free (gsl_regls_complex_workspace * w);
+
+int gsl_regls_complex_set_reduced (const gsl_matrix_complex * R, const gsl_vector_complex * z, const double rho,
+                                   const size_t M, gsl_regls_complex_workspace * w);
+int gsl_regls_complex_set_tsqr (const gsl_tsqr_complex_workspace * t, const size_t i,
+                                gsl_regls_complex_workspace * w);
+int gsl_regls_complex_select_rhs (const size_t i, gsl_regls_complex_workspace * w);
+size_t gsl_regls_complex_nrhs (const gsl_regls_complex_workspace * w);
+int gsl_regls_complex_set_dense (const gsl_matrix_complex * X, const gsl_vector_complex * y,
+                                 const gsl_vector * weights, gsl_regls_complex_workspace * w);
+
+int gsl_regls_complex_set_L_identity (gsl_regls_complex_workspace * w);
+int gsl_regls_complex_set_L_diag (const gsl_vector * d, gsl_regls_complex_workspace * w);
+int gsl_regls_complex_set_L (const gsl_matrix_complex * L, gsl_regls_complex_workspace * w);
+int gsl_regls_complex_set_prior (const gsl_vector_complex * x0, gsl_regls_complex_workspace * w);
+
+int gsl_regls_complex_solve (const double lambda, gsl_vector_complex * x, double * rnorm, double * snorm,
+                             gsl_regls_complex_workspace * w);
+int gsl_regls_complex_tsvd (const double tol, gsl_vector_complex * x, double * rnorm, double * snorm,
+                            size_t * rank, gsl_regls_complex_workspace * w);
+int gsl_regls_complex_dof (const double lambda, double * dof, gsl_regls_complex_workspace * w);
+int gsl_regls_complex_covar (const double lambda, gsl_matrix_complex * C, gsl_regls_complex_workspace * w);
+
+int gsl_regls_complex_svals (gsl_vector * s, gsl_regls_complex_workspace * w);
+int gsl_regls_complex_picard (gsl_vector * beta, gsl_regls_complex_workspace * w);
+size_t gsl_regls_complex_nparams (gsl_regls_complex_workspace * w);
+int gsl_regls_complex_smax (double * smax, gsl_regls_complex_workspace * w);
+int gsl_regls_complex_lambda_grid (gsl_vector * lambda, gsl_regls_complex_workspace * w);
+
+int gsl_regls_complex_lcurve (const gsl_vector * lambda, gsl_vector * rnorm, gsl_vector * snorm,
+                              gsl_regls_complex_workspace * w);
+int gsl_regls_complex_lcurve_curvature (const gsl_vector * lambda, gsl_vector * kappa,
+                                        gsl_regls_complex_workspace * w);
+int gsl_regls_complex_lcurve_corner (const gsl_vector * lambda, double * lambda_corner, int * edge,
+                                     gsl_regls_complex_workspace * w);
+int gsl_regls_complex_gcv_curve (const gsl_vector * lambda, gsl_vector * G, gsl_regls_complex_workspace * w);
+int gsl_regls_complex_gcv_min (const gsl_vector * lambda, double * lambda_min, double * G_min,
+                               int * edge, gsl_regls_complex_workspace * w);
+int gsl_regls_complex_ml_curve (const gsl_regls_noise_type noise, const double sigma,
+                                const gsl_vector * lambda, gsl_vector * logml, gsl_regls_complex_workspace * w);
+int gsl_regls_complex_ml_max (const gsl_regls_noise_type noise, const double sigma,
+                              const gsl_vector * lambda, double * lambda_max, double * logml_max,
+                              int * edge, gsl_regls_complex_workspace * w);
+
 __END_DECLS
 
 #endif /* __GSL_REGLS_H__ */

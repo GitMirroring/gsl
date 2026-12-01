@@ -758,11 +758,13 @@ int
 gsl_regls_dof (const double lambda, double * dof, gsl_regls_workspace * w)
 {
   int status = regls_prepare (0, w);
+  regls_spectrum sp;
 
   if (status)
     return status;
 
-  *dof = regls_trace (lambda, w);
+  regls_get_spectrum (w, &sp);
+  *dof = regls_trace (lambda, &sp);
 
   return GSL_SUCCESS;
 }

@@ -75,13 +75,14 @@
  * ys = zeff, and none of this is needed.
  */
 
+#include "spectrum.c"
+
 static int regls_tri_singular (const gsl_matrix * T, int * singular, gsl_regls_workspace * w);
 static int regls_stdform_L (gsl_regls_workspace * w);
 static int regls_stdform (gsl_regls_workspace * w);
 static int regls_prepare (const int full, gsl_regls_workspace * w);
 static void regls_active_rhs (gsl_regls_workspace * w);
-static void regls_filter (const double s, const double lambda, double * f, double * g);
-static double regls_trace (const double lambda, const gsl_regls_workspace * w);
+static void regls_get_spectrum (const gsl_regls_workspace * w, regls_spectrum * sp);
 
 /* is the n-by-n upper triangular matrix T (n <= N) numerically singular? */
 static int
@@ -539,61 +540,15 @@ regls_active_rhs (gsl_regls_workspace * w)
     }
 }
 
-/*
- * Functions of lambda on the SVD of the standard form (w prepared): with
- * filter factors f_i = s_i^2 / (s_i^2 + lambda^2),
- *
- *   ||y - X x||^2      = sum ((1 - f_i) beta_i)^2 + rho^2
- *   ||L (x - x0)||^2   = sum (f_i beta_i / s_i)^2
- *   trace of influence = sum f_i + nnull
- */
-
-/*
-regls_filter()
-  Filter factor f = s^2 / (s^2 + lambda^2) and g = 1 - f, from the ratio of
-lambda and s: no overflow or underflow of the squares for any scale of the
-problem, and g without cancellation. f = 0 for s = 0.
-*/
-
+/* the spectrum of the standard form (w prepared) for the functions of spectrum.c */
 static void
-regls_filter (const double s, const double lambda, double * f, double * g)
+regls_get_spectrum (const gsl_regls_workspace * w, regls_spectrum * sp)
 {
-  if (s == 0.0)
-    {
-      *f = 0.0;
-      *g = 1.0;
-    }
-  else if (lambda <= s)
-    {
-      const double q = lambda / s;
-      const double d = 1.0 + q * q;
-
-      *f = 1.0 / d;
-      *g = q * q / d;
-    }
-  else
-    {
-      const double p = s / lambda;
-      const double d = 1.0 + p * p;
-
-      *f = p * p / d;
-      *g = 1.0 / d;
-    }
-}
-
-static double
-regls_trace (const double lambda, const gsl_regls_workspace * w)
-{
-  double sum = (double) w->nnull;
-  size_t i;
-
-  for (i = 0; i < w->ns; ++i)
-    {
-      double f, g;
-
-      regls_filter (gsl_vector_get (w->S, i), lambda, &f, &g);
-      sum += f;
-    }
-
-  return sum;
+  sp->M = w->M;
+  sp->ns = w->ns;
+  sp->nnull = w->nnull;
+  sp->rho = w->rho;
+  sp->S = w->S;
+  sp->beta = w->beta;
+  sp->cplx = 0;
 }

@@ -1,11 +1,11 @@
 noinst_LTLIBRARIES = libgslregls.la
 
 pkginclude_HEADERS = gsl_regls.h
-noinst_HEADERS = common.c
+noinst_HEADERS = common.c commonc.c spectrum.c curve_common.c test_complex.c
 
 AM_CPPFLAGS = -I$(top_srcdir)
 
-libgslregls_la_SOURCES = regls.c curve.c
+libgslregls_la_SOURCES = regls.c curve.c reglsc.c curvec.c
 
 check_PROGRAMS = test
 TESTS = $(check_PROGRAMS)

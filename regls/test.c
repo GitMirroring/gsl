@@ -32,6 +32,8 @@
 #include <gsl/gsl_test.h>
 #include <gsl/gsl_ieee_utils.h>
 #include <gsl/gsl_rng.h>
+#include <gsl/gsl_complex.h>
+#include <gsl/gsl_complex_math.h>
 #include <gsl/gsl_blas.h>
 #include <gsl/gsl_linalg.h>
 #include <gsl/gsl_deriv.h>
@@ -1169,6 +1171,8 @@ test_errors_state (gsl_rng * r)
   gsl_regls_free (w1);
 }
 
+#include "test_complex.c"
+
 int
 main (void)
 {
@@ -1314,6 +1318,7 @@ main (void)
   test_scaling (r);
   test_multi_rhs (r);
   test_errors_state (r);
+  test_complex (r);
 
   gsl_rng_free (r);
 

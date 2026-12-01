@@ -268,7 +268,8 @@ determine :math:`\lambda` at all.
 
    This function fills :data:`lambda` with logarithmically spaced values from
    the smallest nonzero singular value of the standard form (at least
-   :math:`16 \epsilon s_{max}`) to the largest, :math:`s_{max}`.
+   :math:`16 \epsilon s_{max}`) to the largest, :math:`s_{max}`. If all the
+   singular values are equal, the grid spans three decades below :math:`s_{max}`.
 
 .. function:: int gsl_regls_lcurve (const gsl_vector * lambda, gsl_vector * rnorm, gsl_vector * snorm, gsl_regls_workspace * w)
 
@@ -346,6 +347,83 @@ Diagnostics
    (plotted together with :math:`s_i` and :math:`|\beta_i| / s_i`, the Picard
    plot shows where the data are dominated by noise), and the largest
    singular value. The vectors have length :func:`gsl_regls_nparams`.
+
+Complex systems
+===============
+
+All the functions of this chapter have complex counterparts, for complex
+:math:`X`, :math:`y`, :math:`L`, :math:`x_0` and solution :math:`x`, which
+minimize :math:`\| y - X x \|^2 + \lambda^2 \| L (x - x_0) \|^2` with real
+:math:`\lambda \ge 0`. They have the same arguments and behaviour, with the
+following conventions:
+
+* :math:`\lambda`, the weights of the rows, the diagonal :data:`d` of
+  :func:`gsl_regls_complex_set_L_diag`, the norms, the degrees of freedom,
+  the singular values and all the curves are real;
+* :func:`gsl_regls_complex_picard` returns the magnitudes :math:`|\beta_i|`
+  of the coefficients :math:`\beta_i = u_i^{\dagger} y_s`;
+* :func:`gsl_regls_complex_covar` returns the Hermitian matrix
+  :math:`(R^{\dagger} R + \lambda^2 L^{\dagger} L)^{-1}`;
+* the marginal likelihood is that of circular complex Gaussian noise and
+  prior, :math:`E |e_i|^2 = \sigma^2` (independent real and imaginary parts
+  of variance :math:`\sigma^2/2`). It equals the marginal likelihood of the
+  equivalent real problem of twice the size, with noise standard deviation
+  :math:`\sigma / \sqrt{2}`.
+
+The GCV function is :math:`G(\lambda) = \| y - X x \|^2 / (M - \mathrm{tr}(H))^2`,
+with :math:`M` complex data rows.
+
+.. type:: gsl_regls_complex_workspace
+
+   This workspace holds a complex regularized least squares problem.
+
+.. function:: gsl_regls_complex_workspace * gsl_regls_complex_alloc (const size_t N)
+              void gsl_regls_complex_free (gsl_regls_complex_workspace * w)
+
+   These functions allocate and free a workspace for :math:`N` complex parameters.
+
+.. function:: int gsl_regls_complex_set_dense (const gsl_matrix_complex * X, const gsl_vector_complex * y, const gsl_vector * weights, gsl_regls_complex_workspace * w)
+              int gsl_regls_complex_set_tsqr (const gsl_tsqr_complex_workspace * t, const size_t i, gsl_regls_complex_workspace * w)
+              int gsl_regls_complex_select_rhs (const size_t i, gsl_regls_complex_workspace * w)
+              size_t gsl_regls_complex_nrhs (const gsl_regls_complex_workspace * w)
+              int gsl_regls_complex_set_reduced (const gsl_matrix_complex * R, const gsl_vector_complex * z, const double rho, const size_t M, gsl_regls_complex_workspace * w)
+              int gsl_regls_complex_set_L_identity (gsl_regls_complex_workspace * w)
+              int gsl_regls_complex_set_L_diag (const gsl_vector * d, gsl_regls_complex_workspace * w)
+              int gsl_regls_complex_set_L (const gsl_matrix_complex * L, gsl_regls_complex_workspace * w)
+              int gsl_regls_complex_set_prior (const gsl_vector_complex * x0, gsl_regls_complex_workspace * w)
+
+   These functions set up a complex problem, as the corresponding real
+   functions. :func:`gsl_regls_complex_set_tsqr` takes the factor of a complex
+   TSQR accumulation (:type:`gsl_tsqr_complex_workspace`).
+
+.. function:: int gsl_regls_complex_solve (const double lambda, gsl_vector_complex * x, double * rnorm, double * snorm, gsl_regls_complex_workspace * w)
+              int gsl_regls_complex_tsvd (const double tol, gsl_vector_complex * x, double * rnorm, double * snorm, size_t * rank, gsl_regls_complex_workspace * w)
+              int gsl_regls_complex_covar (const double lambda, gsl_matrix_complex * C, gsl_regls_complex_workspace * w)
+              int gsl_regls_complex_dof (const double lambda, double * dof, gsl_regls_complex_workspace * w)
+
+   These functions compute the regularized and truncated SVD solutions, the
+   covariance matrix and the effective number of parameters of a complex
+   problem, as the corresponding real functions.
+
+.. function:: int gsl_regls_complex_lambda_grid (gsl_vector * lambda, gsl_regls_complex_workspace * w)
+              int gsl_regls_complex_lcurve (const gsl_vector * lambda, gsl_vector * rnorm, gsl_vector * snorm, gsl_regls_complex_workspace * w)
+              int gsl_regls_complex_lcurve_curvature (const gsl_vector * lambda, gsl_vector * kappa, gsl_regls_complex_workspace * w)
+              int gsl_regls_complex_lcurve_corner (const gsl_vector * lambda, double * lambda_corner, int * edge, gsl_regls_complex_workspace * w)
+              int gsl_regls_complex_gcv_curve (const gsl_vector * lambda, gsl_vector * G, gsl_regls_complex_workspace * w)
+              int gsl_regls_complex_gcv_min (const gsl_vector * lambda, double * lambda_min, double * G_min, int * edge, gsl_regls_complex_workspace * w)
+              int gsl_regls_complex_ml_curve (const gsl_regls_noise_type noise, const double sigma, const gsl_vector * lambda, gsl_vector * logml, gsl_regls_complex_workspace * w)
+              int gsl_regls_complex_ml_max (const gsl_regls_noise_type noise, const double sigma, const gsl_vector * lambda, double * lambda_max, double * logml_max, int * edge, gsl_regls_complex_workspace * w)
+
+   These functions compute the curves for the choice of :math:`\lambda` and
+   their optima for a complex problem, with the conventions above.
+
+.. function:: size_t gsl_regls_complex_nparams (gsl_regls_complex_workspace * w)
+              int gsl_regls_complex_svals (gsl_vector * s, gsl_regls_complex_workspace * w)
+              int gsl_regls_complex_picard (gsl_vector * beta, gsl_regls_complex_workspace * w)
+              int gsl_regls_complex_smax (double * smax, gsl_regls_complex_workspace * w)
+
+   These functions return the diagnostics of a complex problem;
+   :func:`gsl_regls_complex_picard` returns the magnitudes :math:`|\beta_i|`.
 
 References
 ==========
