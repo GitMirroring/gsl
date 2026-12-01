@@ -429,6 +429,8 @@ int gsl_linalg_QRPT_decomp (gsl_matrix * A,
                             int *signum,
                             gsl_vector * norm);
 
+int gsl_linalg_QRPT_decomp_r (gsl_matrix * A, gsl_matrix * T, gsl_permutation * p, int * signum, gsl_matrix * work);
+
 int gsl_linalg_QRPT_decomp2 (const gsl_matrix * A, 
                              gsl_matrix * q, gsl_matrix * r, 
                              gsl_vector * tau, 
@@ -461,6 +463,16 @@ int gsl_linalg_QRPT_svx (const gsl_matrix * QR,
                          const gsl_vector * tau,
                          const gsl_permutation * p,
                          gsl_vector * x);
+
+int gsl_linalg_QRPT_solve_r (const gsl_matrix * QR, const gsl_matrix * T, const gsl_permutation * p,
+                             const gsl_vector * b, gsl_vector * x);
+
+int gsl_linalg_QRPT_lssolve_r (const gsl_matrix * QR, const gsl_matrix * T, const gsl_permutation * p,
+                               const gsl_vector * b, gsl_vector * x, gsl_vector * residual, gsl_vector * work);
+
+int gsl_linalg_QRPT_lssolve2_r (const gsl_matrix * QR, const gsl_matrix * T, const gsl_permutation * p,
+                                const gsl_vector * b, const size_t rank, gsl_vector * x,
+                                gsl_vector * residual, gsl_vector * work);
 
 int gsl_linalg_QRPT_QRsolve (const gsl_matrix * Q,
                              const gsl_matrix * R,

@@ -399,6 +399,7 @@ gsl_matrix * moler10;
 #include "test_tri.c"
 #include "test_ql.c"
 #include "test_qr.c"
+#include "test_qrpt.c"
 #include "test_qrc.c"
 #include "test_qr_band.c"
 #include "test_svd.c"
@@ -3350,6 +3351,9 @@ main(void)
   gsl_test(test_QR_lssolve(),            "QR LS Solve");
   gsl_test(test_QR_update(),             "QR Rank-1 Update");
   gsl_test(test_QRPT_decomp(),           "QRPT Decomposition");
+  gsl_test(test_QRPT_decomp_r(r),        "QRPT Decomposition (blocked)");
+  gsl_test(test_QRPT_decomp_r_graded(r), "QRPT Decomposition (graded)");
+  gsl_test(test_QRPT_lssolve_r(r),       "QRPT solve, lssolve (blocked)");
   gsl_test(test_QRPT_lssolve(),          "QRPT LS Solve");
   gsl_test(test_QRPT_lssolve2(),         "QRPT LS Solve 2");
   gsl_test(test_QRPT_solve(),            "QRPT Solve");

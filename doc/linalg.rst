@@ -957,11 +957,34 @@ This basic solution is not guaranteed to be the minimum norm solution unless
 
    This is the same storage scheme
    as used by |lapack|.  The vector :data:`norm` is a workspace of length
-   :data:`N` used for column pivoting.
+   :data:`N`; it is no longer used, and is kept for compatibility.
 
-   The algorithm used to perform the decomposition is Householder QR with
-   column pivoting (Golub & Van Loan, "Matrix Computations", Algorithm
-   5.4.1).
+   This function calls :func:`gsl_linalg_QRPT_decomp_r` with an internally
+   allocated workspace, and stores the diagonal of its block reflector in :data:`tau`.
+
+.. function:: int gsl_linalg_QRPT_decomp_r (gsl_matrix * A, gsl_matrix * T, gsl_permutation * p, int * signum, gsl_matrix * work)
+
+   This function factorizes the :math:`M`-by-:math:`N` matrix :data:`A` into
+   the :math:`QRP^T` decomposition :math:`A = Q R P^T` using Level 3 BLAS. On output
+   the upper triangle (upper trapezoid if :math:`M < N`) of :data:`A` contains
+   :math:`R`, and the columns below the diagonal contain the Householder vectors
+   :math:`V`. The permutation and its sign are stored in :data:`p` and
+   :data:`signum`. The block reflector is stored in the :math:`n_b`-by-:math:`K`
+   matrix :data:`T`, :math:`K = \min(M,N)`, :math:`1 \le n_b \le K`, in the format
+   of :func:`gsl_linalg_QR_decomp_r`, so that :math:`Q = I - V T V^T` for the first
+   :math:`K` columns of :data:`A`, and :math:`Q` can be applied with
+   :func:`gsl_linalg_QR_QTvec_r` and the related functions. The workspace
+   :data:`work` has size :math:`(n_b + 3)`-by-:math:`N`.
+
+   At each step, the remaining column of largest norm is moved to the pivot
+   position, so that the magnitudes of the diagonal elements of :math:`R` are
+   non-increasing, and :math:`|R_{kk}|` is at least the norm of the part of each
+   later column in rows :math:`k` and below. The columns are factored in panels
+   of :math:`n_b` columns with the algorithm of Quintana-Ortí, Sun and Bischof,
+   which selects the same pivots as the unblocked algorithm. The column norms are
+   updated at each step and recomputed when the update has lost accuracy, using
+   the criterion of Drmač and Bujanović. A value of :math:`n_b = 32` is a good
+   choice on many machines.
 
 .. function:: int gsl_linalg_QRPT_decomp2 (const gsl_matrix * A, gsl_matrix * q, gsl_matrix * r, gsl_vector * tau, gsl_permutation * p, int * signum, gsl_vector * norm)
 
@@ -1005,6 +1028,20 @@ This basic solution is not guaranteed to be the minimum norm solution unless
    the :math:`QR` decomposition of :math:`A` into (:data:`QR`, :data:`tau`, :data:`p`) given by
    :func:`gsl_linalg_QRPT_decomp`.  The solution is returned in :data:`x`.  The
    residual is computed as a by-product and stored in :data:`residual`.
+
+.. function:: int gsl_linalg_QRPT_solve_r (const gsl_matrix * QR, const gsl_matrix * T, const gsl_permutation * p, const gsl_vector * b, gsl_vector * x)
+
+   This function solves the square system :math:`A x = b` using the :math:`QRP^T`
+   decomposition (:data:`QR`, :data:`T`, :data:`p`) computed by
+   :func:`gsl_linalg_QRPT_decomp_r`.
+
+.. function:: int gsl_linalg_QRPT_lssolve_r (const gsl_matrix * QR, const gsl_matrix * T, const gsl_permutation * p, const gsl_vector * b, gsl_vector * x, gsl_vector * residual, gsl_vector * work)
+              int gsl_linalg_QRPT_lssolve2_r (const gsl_matrix * QR, const gsl_matrix * T, const gsl_permutation * p, const gsl_vector * b, const size_t rank, gsl_vector * x, gsl_vector * residual, gsl_vector * work)
+
+   These functions are the versions of :func:`gsl_linalg_QRPT_lssolve` and
+   :func:`gsl_linalg_QRPT_lssolve2` for the decomposition (:data:`QR`, :data:`T`,
+   :data:`p`) computed by :func:`gsl_linalg_QRPT_decomp_r`, applying :math:`Q`
+   with Level 3 BLAS. The workspace :data:`work` has length :math:`N`.
 
 .. function:: int gsl_linalg_QRPT_QRsolve (const gsl_matrix * Q, const gsl_matrix * R, const gsl_permutation * p, const gsl_vector * b, gsl_vector * x)
 
