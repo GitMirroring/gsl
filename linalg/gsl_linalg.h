@@ -969,6 +969,24 @@ int gsl_linalg_bidiag_unpack_B (const gsl_matrix * A,
                                 gsl_vector * diag, 
                                 gsl_vector * superdiag);
 
+/* reduction to band form (first stage of a two-stage bidiagonalization) */
+
+int gsl_linalg_bidiag_band_reduce (gsl_matrix * A, gsl_matrix * TU, gsl_matrix * TV, gsl_matrix * work);
+
+int gsl_linalg_bidiag_band_unpack_B (const gsl_matrix * A, const size_t nb, gsl_matrix * AB);
+
+int gsl_linalg_bidiag_band_UTmat (const gsl_matrix * A, const gsl_matrix * TU, gsl_matrix * B,
+                                  gsl_matrix * work);
+
+int gsl_linalg_complex_bidiag_band_reduce (gsl_matrix_complex * A, gsl_matrix_complex * TU,
+                                           gsl_matrix_complex * TV, gsl_matrix_complex * work);
+
+int gsl_linalg_complex_bidiag_band_unpack_B (const gsl_matrix_complex * A, const size_t nb,
+                                             gsl_matrix_complex * AB);
+
+int gsl_linalg_complex_bidiag_band_UHmat (const gsl_matrix_complex * A, const gsl_matrix_complex * TU,
+                                          gsl_matrix_complex * B, gsl_matrix_complex * work);
+
 /* Balancing */
 
 int gsl_linalg_balance_matrix (gsl_matrix * A, gsl_vector * D);

@@ -402,6 +402,7 @@ gsl_matrix * moler10;
 #include "test_qrc.c"
 #include "test_qr_band.c"
 #include "test_svd.c"
+#include "test_bband.c"
 
 int
 test_QR_solve_dim(const gsl_matrix * m, const double * actual, double eps)
@@ -3336,8 +3337,8 @@ main(void)
   gsl_test(test_LQ_update(),             "LQ Rank-1 Update");
   gsl_test(test_LQ_r(r),                 "LQ Decomposition (recursive and blocked)");
   gsl_test(test_LQc_r(r),                "Complex LQ Decomposition (recursive and blocked)");
-  gsl_test(test_QRPT_decomp(),           "PTLQ Decomposition");
-  gsl_test(test_PTLQ_solve(),            "PTLQ Solve");
+  gsl_test(test_PTLQ_decomp(),           "PTLQ Decomposition");
+  gsl_test(test_PTLQ_LQsolve(),          "PTLQ LQ Solve");
 
   gsl_test(test_QR_QRsolve(),            "QR QR Solve");
   gsl_test(test_QR_lssolve(),            "QR LS Solve");
@@ -3361,6 +3362,7 @@ main(void)
   gsl_test(test_SV_decomp_wide(r),       "SVD of wide matrices (M < N)");
   gsl_test(test_SV_values(r),            "SVD singular values only");
   gsl_test(test_SV_scaling(r),           "SVD of scaled matrices");
+  gsl_test(test_bidiag_band(r),          "Reduction to band form (real and complex)");
 
   gsl_test(test_cholesky_decomp_unit(),  "Cholesky Decomposition [unit triangular]");
   gsl_test(test_cholesky_solve(),        "Cholesky Solve");

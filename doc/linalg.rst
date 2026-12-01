@@ -2141,6 +2141,63 @@ and the size of :data:`V` is :math:`N`-by-:math:`N`.
    decomposition of :data:`A` from :func:`gsl_linalg_bidiag_decomp`, into
    the diagonal vector :data:`diag` and superdiagonal vector :data:`superdiag`.
 
+.. index:: band reduction
+
+Reduction to band form
+----------------------
+
+For larger matrices most of the work of a bidiagonalization can be done
+with Level 3 BLAS if the matrix is first reduced to an upper band matrix,
+
+.. only:: not texinfo
+
+   .. math:: A = U S V^T
+
+.. only:: texinfo
+
+   ::
+
+      A = U S V^T
+
+where :math:`U` and :math:`V` are orthogonal (unitary) and :math:`S` is
+zero except on its diagonal and its first :math:`nb` superdiagonals. The
+band matrix has the singular values of :math:`A`, and is reduced to
+bidiagonal form in a second, much cheaper stage. The functions below
+compute the first stage for an :math:`M`-by-:math:`N` matrix with
+:math:`M \ge N`, using the recursive :math:`QR` and :math:`LQ`
+decompositions on alternating panels of :math:`nb` columns and rows.
+
+.. function:: int gsl_linalg_bidiag_band_reduce (gsl_matrix * A, gsl_matrix * TU, gsl_matrix * TV, gsl_matrix * work)
+              int gsl_linalg_complex_bidiag_band_reduce (gsl_matrix_complex * A, gsl_matrix_complex * TU, gsl_matrix_complex * TV, gsl_matrix_complex * work)
+
+   These functions reduce the matrix :data:`A` to upper band form. The
+   matrices :data:`TU` and :data:`TV` are :math:`nb`-by-:math:`N` with
+   :math:`1 \le nb \le N`; their number of rows is the number of
+   superdiagonals :math:`nb` of the band matrix. On output the band of
+   :data:`A` contains :math:`S`. The Householder vectors of :math:`U` are
+   stored below the diagonal and those of :math:`V` to the right of the
+   band, and :data:`TU` and :data:`TV` contain the triangular factors of
+   their block reflectors. Additional workspace of size
+   :math:`nb`-by-:math:`M` is required in :data:`work`.
+
+.. function:: int gsl_linalg_bidiag_band_unpack_B (const gsl_matrix * A, const size_t nb, gsl_matrix * AB)
+              int gsl_linalg_complex_bidiag_band_unpack_B (const gsl_matrix_complex * A, const size_t nb, gsl_matrix_complex * AB)
+
+   These functions copy the band matrix :math:`S` of a decomposition
+   computed by :func:`gsl_linalg_bidiag_band_reduce` into the
+   :math:`N`-by-:math:`(nb+1)` matrix :data:`AB`, in the packed format of a
+   :math:`(0,nb)` banded matrix (see :ref:`General Banded Format <sec_general-banded>`).
+   Only the first :math:`N` rows of :math:`S` are nonzero.
+
+.. function:: int gsl_linalg_bidiag_band_UTmat (const gsl_matrix * A, const gsl_matrix * TU, gsl_matrix * B, gsl_matrix * work)
+              int gsl_linalg_complex_bidiag_band_UHmat (const gsl_matrix_complex * A, const gsl_matrix_complex * TU, gsl_matrix_complex * B, gsl_matrix_complex * work)
+
+   These functions apply :math:`U^T` (:math:`U^{\dagger}`) of a
+   decomposition computed by :func:`gsl_linalg_bidiag_band_reduce` to the
+   :math:`M`-by-:math:`K` matrix :data:`B`, storing the result in
+   :data:`B`. Additional workspace of size :math:`nb`-by-:math:`K` is
+   required in :data:`work`.
+
 .. index:: Givens rotation
 
 Givens Rotations
@@ -2497,6 +2554,8 @@ matrix with many zero entries.
 
 .. index::
    single: banded general matrices
+
+.. _sec_general-banded:
 
 General Banded Format
 ---------------------

@@ -1,5 +1,10 @@
 * What is new in gsl-2.10:
 
+** new functions gsl_linalg_bidiag_band_reduce,
+   gsl_linalg_bidiag_band_unpack_B and gsl_linalg_bidiag_band_UTmat (and
+   complex versions): reduction of a dense matrix to band form with
+   Level 3 BLAS, the first stage of a two-stage bidiagonalization
+
 ** new recursive and blocked LQ decomposition with Level 3 BLAS
 
 ** new functions gsl_linalg_QR_Qvec_r, gsl_linalg_QR_Qmat_r,
