@@ -46,7 +46,13 @@
  *     [  0  0 ]
  */
 
-static int cod_RZ(gsl_matrix * A, gsl_vector * tau);
+/* rows per block of the RZ decomposition and of the application of Z */
+#define COD_NB 32
+
+static int cod_RZ(gsl_matrix * A, gsl_vector * tau, gsl_matrix * work);
+static void cod_RZ_T(const gsl_matrix * V, const gsl_vector * tau, gsl_matrix * T);
+static void cod_RZ_apply(const size_t i0, const gsl_matrix * V, const gsl_matrix * T, gsl_matrix * C,
+                         gsl_matrix * W);
 static double cod_householder_transform(double *alpha, gsl_vector * v);
 static int cod_householder_mh(const double tau, const gsl_vector * v,
                               gsl_matrix * A, gsl_vector * work);
@@ -92,7 +98,9 @@ gsl_linalg_COD_decomp_e(gsl_matrix * A, gsl_vector * tau_Q, gsl_vector * tau_Z,
       /* estimate rank of A */
       r = gsl_linalg_QRPT_rank(A, tol);
 
-      if (r < N)
+      gsl_vector_set_zero(tau_Z);
+
+      if (r > 0 && r < N)
         {
           /*
            * matrix is rank-deficient, so that the R factor is
@@ -103,10 +111,21 @@ gsl_linalg_COD_decomp_e(gsl_matrix * A, gsl_vector * tau_Q, gsl_vector * tau_Z,
            * compute RZ decomposition of upper trapezoidal matrix
            * [ R11 R12 ] = [ R11~ 0 ] Z
            */
+          const size_t nb = GSL_MIN(COD_NB, r);
           gsl_matrix_view R_upper = gsl_matrix_submatrix(A, 0, 0, r, N);
           gsl_vector_view t = gsl_vector_subvector(tau_Z, 0, r);
+          gsl_matrix * rz_work = gsl_matrix_alloc(r + nb, nb);
 
-          cod_RZ(&R_upper.matrix, &t.vector);
+          if (rz_work == NULL)
+            {
+              GSL_ERROR ("failed to allocate workspace", GSL_ENOMEM);
+            }
+
+          status = cod_RZ(&R_upper.matrix, &t.vector, rz_work);
+          gsl_matrix_free(rz_work);
+
+          if (status)
+            return status;
         }
 
       *rank = r;
@@ -128,7 +147,9 @@ gsl_linalg_COD_lssolve()
 
 min ||b - A x||^2
 
-for M >= N using the COD factorization A P = Q R Z
+using the COD factorization A P = Q R Z^T. For a rank deficient or
+underdetermined (M < N) system, this is the least squares solution of
+minimum norm (of the matrix with R22 set to zero)
 
 Inputs: QRZT     - matrix A, in COD compressed format, M-by-N
         tau_Q    - Householder scalars for Q, length min(M,N)
@@ -148,11 +169,7 @@ gsl_linalg_COD_lssolve (const gsl_matrix * QRZT, const gsl_vector * tau_Q, const
   const size_t M = QRZT->size1;
   const size_t N = QRZT->size2;
 
-  if (M < N)
-    {
-      GSL_ERROR ("QRZT matrix must have M>=N", GSL_EBADLEN);
-    }
-  else if (M != b->size)
+  if (M != b->size)
     {
       GSL_ERROR ("matrix size must match b size", GSL_EBADLEN);
     }
@@ -167,6 +184,13 @@ gsl_linalg_COD_lssolve (const gsl_matrix * QRZT, const gsl_vector * tau_Q, const
   else if (M != residual->size)
     {
       GSL_ERROR ("matrix size must match residual size", GSL_EBADLEN);
+    }
+  else if (rank == 0)
+    {
+      /* A = 0: x = 0, residual = b */
+      gsl_vector_set_zero(x);
+      gsl_vector_memcpy(residual, b);
+      return GSL_SUCCESS;
     }
   else
     {
@@ -205,7 +229,7 @@ system in standard form:
 
 min ||b - A x||^2 + lambda^2 ||x||^2
 
-for M >= N using the COD factorization A P = Q R Z
+using the COD factorization A P = Q R Z^T (any M, N)
 
 Inputs: lambda   - parameter
         QRZT     - matrix A, in COD compressed format, M-by-N
@@ -228,11 +252,7 @@ gsl_linalg_COD_lssolve2 (const double lambda, const gsl_matrix * QRZT, const gsl
   const size_t M = QRZT->size1;
   const size_t N = QRZT->size2;
 
-  if (M < N)
-    {
-      GSL_ERROR ("QRZT matrix must have M>=N", GSL_EBADLEN);
-    }
-  else if (M != b->size)
+  if (M != b->size)
     {
       GSL_ERROR ("matrix size must match b size", GSL_EBADLEN);
     }
@@ -248,13 +268,20 @@ gsl_linalg_COD_lssolve2 (const double lambda, const gsl_matrix * QRZT, const gsl
     {
       GSL_ERROR ("matrix size must match residual size", GSL_EBADLEN);
     }
-  else if (S->size1 != rank || S->size2 != rank)
+  else if (rank > 0 && (S->size1 != rank || S->size2 != rank))
     {
       GSL_ERROR ("S must be rank-by-rank", GSL_EBADLEN);
     }
-  else if (work->size != rank)
+  else if (rank > 0 && work->size != rank)
     {
       GSL_ERROR ("work must be length rank", GSL_EBADLEN);
+    }
+  else if (rank == 0)
+    {
+      /* A = 0: x = 0, residual = b */
+      gsl_vector_set_zero(x);
+      gsl_vector_memcpy(residual, b);
+      return GSL_SUCCESS;
     }
   else
     {
@@ -269,7 +296,11 @@ gsl_linalg_COD_lssolve2 (const double lambda, const gsl_matrix * QRZT, const gsl
       gsl_linalg_QR_QTvec (QRZT, tau_Q, residual);
 
       /* solve [ R11 ; lambda*I ] y1 = [ (Q^T b)(1:r) ; 0 ] */
-      cod_trireg_solve(&(R11.matrix), lambda, &(c1.vector), S, &(y1.vector), work);
+      {
+        int status = cod_trireg_solve(&(R11.matrix), lambda, &(c1.vector), S, &(y1.vector), work);
+        if (status)
+          return status;
+      }
 
       /* save y1 for later residual calculation */
       gsl_vector_memcpy(work, &(y1.vector));
@@ -339,42 +370,62 @@ gsl_linalg_COD_unpack(const gsl_matrix * QRZT, const gsl_vector * tau_Q,
     }
   else
     {
-      size_t i;
-      gsl_matrix_view R11 = gsl_matrix_submatrix(R, 0, 0, rank, rank);
-      gsl_matrix_const_view QRZT11 = gsl_matrix_const_submatrix(QRZT, 0, 0, rank, rank);
+      const size_t K = GSL_MIN (M, N);
+      const size_t nb = GSL_MIN (COD_NB, K);
+      gsl_matrix_const_view QR = gsl_matrix_const_submatrix(QRZT, 0, 0, M, K);
+      gsl_matrix * T = gsl_matrix_alloc(nb, K);
+      gsl_matrix * work = gsl_matrix_alloc(K, nb);
+      size_t j;
 
-      /* form Q matrix */
+      if (T == NULL || work == NULL)
+        {
+          if (T)
+            gsl_matrix_free(T);
+          if (work)
+            gsl_matrix_free(work);
+          GSL_ERROR ("failed to allocate workspace", GSL_ENOMEM);
+        }
 
+      /* form Q = Q I with the block reflector, nb columns at a time */
+      gsl_linalg_QR_T(&QR.matrix, tau_Q, T);
       gsl_matrix_set_identity(Q);
 
-      for (i = GSL_MIN (M, N); i-- > 0;)
+      for (j = 0; j < M; j += nb)
         {
-          gsl_vector_const_view h = gsl_matrix_const_subcolumn (QRZT, i, i, M - i);
-          gsl_matrix_view m = gsl_matrix_submatrix (Q, i, i, M - i, M - i);
-          gsl_vector_view work = gsl_matrix_subcolumn (R, 0, 0, M - i);
-          double ti = gsl_vector_get (tau_Q, i);
-          double * ptr = gsl_vector_ptr((gsl_vector *) &h.vector, 0);
-          double tmp = *ptr;
+          const size_t cb = GSL_MIN(nb, M - j);
+          gsl_matrix_view Qj = gsl_matrix_submatrix(Q, 0, j, M, cb);
+          gsl_matrix_view w = gsl_matrix_submatrix(work, 0, 0, K, cb);
 
-          *ptr = 1.0;
-          gsl_linalg_householder_left (ti, &h.vector, &m.matrix, &work.vector);
-          *ptr = tmp;
+          gsl_linalg_QR_Qmat_r(&QR.matrix, T, &Qj.matrix, &w.matrix);
         }
+
+      gsl_matrix_free(T);
+      gsl_matrix_free(work);
 
       /* form Z matrix */
       gsl_matrix_set_identity(Z);
 
       if (rank < N)
         {
-          gsl_vector_view work = gsl_matrix_row(R, 0); /* temporary workspace, size N */
+          gsl_vector_view w = gsl_matrix_row(Z, 0); /* not used by gsl_linalg_COD_matZ */
+          int status;
 
           /* multiply I by Z from the right */
-          gsl_linalg_COD_matZ(QRZT, tau_Z, rank, Z, &work.vector);
+          status = gsl_linalg_COD_matZ(QRZT, tau_Z, rank, Z, &w.vector);
+          if (status)
+            return status;
         }
 
       /* copy rank-by-rank upper triangle of QRZT into R and zero the rest */
       gsl_matrix_set_zero(R);
-      gsl_matrix_tricpy(CblasUpper, CblasNonUnit, &R11.matrix, &QRZT11.matrix);
+
+      if (rank > 0)
+        {
+          gsl_matrix_view R11 = gsl_matrix_submatrix(R, 0, 0, rank, rank);
+          gsl_matrix_const_view QRZT11 = gsl_matrix_const_submatrix(QRZT, 0, 0, rank, rank);
+
+          gsl_matrix_tricpy(CblasUpper, CblasNonUnit, &R11.matrix, &QRZT11.matrix);
+        }
 
       return GSL_SUCCESS;
     }
@@ -414,18 +465,41 @@ gsl_linalg_COD_matZ(const gsl_matrix * QRZT, const gsl_vector * tau_Z, const siz
   else
     {
       /* if rank == N, then Z = I and there is nothing to do */
-      if (rank < N)
+      if (rank > 0 && rank < N)
         {
-          size_t i;
+          /*
+           * A Z = A H_{r-1} ... H_0: blocks of reflectors from the last one,
+           * each applied with Level 3 BLAS
+           */
+          const size_t nb = GSL_MIN(COD_NB, rank);
+          gsl_matrix * mwork = gsl_matrix_alloc(M + nb, nb);
+          gsl_vector_const_view tau = gsl_vector_const_subvector(tau_Z, 0, rank);
+          size_t end = rank;
 
-          for (i = rank; i > 0 && i--; )
+          if (mwork == NULL)
             {
-              gsl_vector_const_view h = gsl_matrix_const_subrow (QRZT, i, rank, N - rank);
-              gsl_matrix_view m = gsl_matrix_submatrix (A, 0, i, M, N - i);
-              double ti = gsl_vector_get (tau_Z, i);
-              cod_householder_mh (ti, &h.vector, &m.matrix, work);
+              GSL_ERROR ("failed to allocate workspace", GSL_ENOMEM);
             }
+
+          while (end > 0)
+            {
+              const size_t ib = GSL_MIN(nb, end);
+              const size_t i0 = end - ib;
+              gsl_matrix_const_view V = gsl_matrix_const_submatrix(QRZT, i0, rank, ib, N - rank);
+              gsl_vector_const_view t = gsl_vector_const_subvector(&tau.vector, i0, ib);
+              gsl_matrix_view T = gsl_matrix_submatrix(mwork, 0, 0, ib, ib);
+              gsl_matrix_view W = gsl_matrix_submatrix(mwork, nb, 0, M, ib);
+
+              cod_RZ_T(&V.matrix, &t.vector, &T.matrix);
+              cod_RZ_apply(i0, &V.matrix, &T.matrix, A, &W.matrix);
+
+              end = i0;
+            }
+
+          gsl_matrix_free(mwork);
         }
+
+      (void) work;
 
       return GSL_SUCCESS;
     }
@@ -448,18 +522,30 @@ reflectors in the A12 portion of A,
 
 Z = Z(1) Z(2) ... Z(M)
 
-Inputs: A   - M-by-N matrix with N >= M
-              On input, upper trapezoidal matrix [ A11 A12 ]
-              On output, A11 is overwritten by R (subdiagonal elements
-              are not touched), and A12 is overwritten by Z in packed storage
-        tau - (output) Householder scalars, size M
+Inputs: A    - M-by-N matrix with N >= M
+               On input, upper trapezoidal matrix [ A11 A12 ]
+               On output, A11 is overwritten by R (subdiagonal elements
+               are not touched), and A12 is overwritten by Z in packed storage
+        tau  - (output) Householder scalars, size M
+        work - workspace, (M + nb)-by-nb, 1 <= nb <= M
+
+Notes:
+1) The reflector H_k = I - tau_k v_k v_k^T of row k, with v_k = e_k on
+columns 0:M-1 and the vector stored in A(k,M:N-1) on columns M:N-1,
+annihilates A(k,M:N-1); A H_{M-1} ... H_0 = [ R 0 ].
+
+2) The rows are processed in blocks of nb from the bottom, as in LAPACK
+DTZRZF: within a block the reflectors are applied one at a time to the
+rows of the block, and then together to the rows above it with Level 3
+BLAS (cod_RZ_apply()).
 */
 
 static int
-cod_RZ(gsl_matrix * A, gsl_vector * tau)
+cod_RZ(gsl_matrix * A, gsl_vector * tau, gsl_matrix * work)
 {
   const size_t M = A->size1;
   const size_t N = A->size2;
+  const size_t nb = work->size2;
 
   if (tau->size != M)
     {
@@ -469,6 +555,10 @@ cod_RZ(gsl_matrix * A, gsl_vector * tau)
     {
       GSL_ERROR("N must be >= M", GSL_EINVAL);
     }
+  else if (nb == 0 || nb > M || work->size1 != M + nb)
+    {
+      GSL_ERROR("workspace must be (M + nb)-by-nb", GSL_EBADLEN);
+    }
   else if (M == N)
     {
       /* quick return */
@@ -477,29 +567,135 @@ cod_RZ(gsl_matrix * A, gsl_vector * tau)
     }
   else
     {
-      size_t k;
+      size_t end = M;
 
-      for (k = M; k > 0 && k--; )
+      while (end > 0)
         {
-          double *alpha = gsl_matrix_ptr(A, k, k);
-          gsl_vector_view z = gsl_matrix_subrow(A, k, M, N - M);
-          double tauk;
+          const size_t ib = GSL_MIN(nb, end);
+          const size_t i0 = end - ib;
+          size_t k;
 
-          /* compute Householder reflection to zero [ A(k,k) A(k,M+1:N) ] */
-          tauk = cod_householder_transform(alpha, &z.vector);
-          gsl_vector_set(tau, k, tauk);
-
-          if ((tauk != 0) && (k > 0))
+          /* reflectors of rows end-1, ..., i0, applied to the rows i0:k-1 of the block */
+          for (k = end; k > i0 && k--; )
             {
-              gsl_vector_view w = gsl_vector_subvector(tau, 0, k);
-              gsl_matrix_view B = gsl_matrix_submatrix(A, 0, k, k, N - k);
+              double *alpha = gsl_matrix_ptr(A, k, k);
+              gsl_vector_view z = gsl_matrix_subrow(A, k, M, N - M);
+              double tauk;
 
-              cod_householder_mh(tauk, &z.vector, &B.matrix, &w.vector);
+              /* compute Householder reflection to zero [ A(k,k) A(k,M+1:N) ] */
+              tauk = cod_householder_transform(alpha, &z.vector);
+              gsl_vector_set(tau, k, tauk);
+
+              if ((tauk != 0) && (k > i0))
+                {
+                  gsl_vector_view w = gsl_matrix_subcolumn(work, 0, nb, k - i0);
+                  gsl_matrix_view B = gsl_matrix_submatrix(A, i0, k, k - i0, N - k);
+
+                  cod_householder_mh(tauk, &z.vector, &B.matrix, &w.vector);
+                }
             }
+
+          /* rows 0:i0-1 := rows 0:i0-1 H_{end-1} ... H_{i0} */
+          if (i0 > 0)
+            {
+              gsl_matrix_const_view V = gsl_matrix_const_submatrix(A, i0, M, ib, N - M);
+              gsl_vector_const_view t = gsl_vector_const_subvector(tau, i0, ib);
+              gsl_matrix_view T = gsl_matrix_submatrix(work, 0, 0, ib, ib);
+              gsl_matrix_view W = gsl_matrix_submatrix(work, nb, 0, i0, ib);
+              gsl_matrix_view C = gsl_matrix_submatrix(A, 0, 0, i0, N);
+
+              cod_RZ_T(&V.matrix, &t.vector, &T.matrix);
+              cod_RZ_apply(i0, &V.matrix, &T.matrix, &C.matrix, &W.matrix);
+            }
+
+          end = i0;
         }
 
       return GSL_SUCCESS;
     }
+}
+
+/*
+cod_RZ_T()
+  Triangular factor of a block of RZ reflectors (LAPACK DLARZT, forward,
+rowwise): H_{i0} H_{i0+1} ... H_{i0+ib-1} = I - Y T Y^T, with the columns
+of Y the vectors v_j = e_{i0+j} + [ 0 ; V(j,:)^T ]
+
+Inputs: V   - ib-by-L, the rows of A(i0:i0+ib-1,M:N-1) holding the reflectors
+        tau - Householder scalars, length ib
+        T   - (output) ib-by-ib upper triangular
+
+Notes:
+1) Since the unit parts of the v_j are in different positions,
+v_i^T v_j = V(i,:) V(j,:)^T, and T(0:j-1,j) = -tau_j T(0:j-1,0:j-1) V(0:j-1,:) V(j,:)^T
+*/
+
+static void
+cod_RZ_T(const gsl_matrix * V, const gsl_vector * tau, gsl_matrix * T)
+{
+  const size_t ib = V->size1;
+  size_t j;
+
+  for (j = 0; j < ib; ++j)
+    {
+      const double tj = gsl_vector_get(tau, j);
+
+      if (j > 0)
+        {
+          gsl_vector_view t = gsl_matrix_subcolumn(T, j, 0, j);
+
+          if (tj == 0.0)
+            {
+              gsl_vector_set_zero(&t.vector);
+            }
+          else
+            {
+              gsl_matrix_const_view V0 = gsl_matrix_const_submatrix(V, 0, 0, j, V->size2);
+              gsl_vector_const_view vj = gsl_matrix_const_row(V, j);
+              gsl_matrix_const_view T0 = gsl_matrix_const_submatrix(T, 0, 0, j, j);
+
+              gsl_blas_dgemv(CblasNoTrans, -tj, &V0.matrix, &vj.vector, 0.0, &t.vector);
+              gsl_blas_dtrmv(CblasUpper, CblasNoTrans, CblasNonUnit, &T0.matrix, &t.vector);
+            }
+        }
+
+      gsl_matrix_set(T, j, j, tj);
+    }
+}
+
+/*
+cod_RZ_apply()
+  C := C H_{i0+ib-1} ... H_{i0} = C (I - Y T Y^T)^T = C - (C Y) T^T Y^T
+
+Inputs: i0 - index of the first reflector of the block
+        V  - ib-by-L reflectors (see cod_RZ_T()); they act on the columns
+             i0:i0+ib-1 and N-L:N-1 of C
+        T  - ib-by-ib triangular factor from cod_RZ_T()
+        C  - m-by-N matrix
+        W  - workspace, m-by-ib
+*/
+
+static void
+cod_RZ_apply(const size_t i0, const gsl_matrix * V, const gsl_matrix * T, gsl_matrix * C,
+             gsl_matrix * W)
+{
+  const size_t m = C->size1;
+  const size_t N = C->size2;
+  const size_t ib = V->size1;
+  const size_t L = V->size2;
+  gsl_matrix_view C1 = gsl_matrix_submatrix(C, 0, i0, m, ib);
+  gsl_matrix_view C2 = gsl_matrix_submatrix(C, 0, N - L, m, L);
+
+  /* W = C Y = C1 + C2 V^T */
+  gsl_matrix_memcpy(W, &C1.matrix);
+  gsl_blas_dgemm(CblasNoTrans, CblasTrans, 1.0, &C2.matrix, V, 1.0, W);
+
+  /* W := W T^T */
+  gsl_blas_dtrmm(CblasRight, CblasUpper, CblasTrans, CblasNonUnit, 1.0, T, W);
+
+  /* C1 -= W, C2 -= W V */
+  gsl_matrix_sub(&C1.matrix, W);
+  gsl_blas_dgemm(CblasNoTrans, CblasNoTrans, -1.0, W, V, 1.0, &C2.matrix);
 }
 
 static double
@@ -680,19 +876,12 @@ cod_trireg_solve()
   [ lambda*I ]     [ 0 ]
 
 where R is an N-by-N upper triangular matrix, lambda is a scalar parameter,
-and b is a vector of length N. This is done by computing the QR factorization
+and b is a vector of length N, with the QR decomposition of the
+triangle on top of a diagonal matrix (gsl_linalg_QR_UD_decomp(), Level 3
+BLAS)
 
-[    R     ] = W S^T
-[ lambda*I ]
-
-where S^T is upper triangular, and solving
-
-S^T x = W^T [ b ]
-            [ 0 ]
-
-Inputs: R      - full rank upper triangular matrix; the diagonal
-                 elements are modified but restored on output
-        lambda - scalar parameter lambda
+Inputs: R      - upper triangular matrix
+        lambda - scalar parameter lambda > 0
         b      - right hand side vector b
         S      - workspace, N-by-N
         x      - (output) least squares solution of the system
@@ -704,97 +893,54 @@ cod_trireg_solve (const gsl_matrix * R, const double lambda, const gsl_vector * 
                   gsl_matrix * S, gsl_vector * x, gsl_vector * work)
 {
   const size_t N = R->size2;
-  gsl_vector_const_view diag = gsl_matrix_const_diagonal(R);
-  size_t i, j, k;
 
   if (lambda <= 0.0)
     {
       GSL_ERROR("lambda must be positive", GSL_EINVAL);
     }
-
-  /* copy R and b to preserve input and initialise S; store diag(R) in work */
-  gsl_matrix_transpose_tricpy(CblasUpper, CblasUnit, S, R);
-  gsl_vector_memcpy(work, &diag.vector);
-  gsl_vector_memcpy(x, b);
-
-  /* eliminate the diagonal matrix lambda*I using Givens rotations */
-
-  for (j = 0; j < N; j++)
+  else
     {
-      double bj = 0.0;
+      const size_t nb = GSL_MIN(COD_NB, N);
+      gsl_matrix * Y = gsl_matrix_alloc(N, N);
+      gsl_matrix * T = gsl_matrix_alloc(nb, N);
+      gsl_vector * v = gsl_vector_calloc(4 * N);
+      gsl_vector_view bb, xx, b1, x1;
+      int status;
 
-      gsl_matrix_set (S, j, j, lambda);
-
-      for (k = j + 1; k < N; k++)
+      if (Y == NULL || T == NULL || v == NULL)
         {
-          gsl_matrix_set (S, k, k, 0.0);
+          if (Y)
+            gsl_matrix_free(Y);
+          if (T)
+            gsl_matrix_free(T);
+          if (v)
+            gsl_vector_free(v);
+          GSL_ERROR("failed to allocate workspace", GSL_ENOMEM);
         }
 
-      /* the transformations to eliminate the row of lambda*I modify only a
-         single element of b beyond the first n, which is initially
-         zero */
+      bb = gsl_vector_subvector(v, 0, 2 * N);
+      xx = gsl_vector_subvector(v, 2 * N, 2 * N);
+      b1 = gsl_vector_subvector(v, 0, N);
+      x1 = gsl_vector_subvector(v, 2 * N, N);
 
-      for (k = j; k < N; k++)
+      /* [ R ; lambda I ] = Q [ S ; 0 ] */
+      gsl_matrix_set_zero(S);
+      gsl_matrix_tricpy(CblasUpper, CblasNonUnit, S, R);
+      gsl_vector_set_all(work, lambda);
+      status = gsl_linalg_QR_UD_decomp(S, work, Y, T);
+
+      if (status == GSL_SUCCESS)
         {
-          /* determine a Givens rotation which eliminates the
-             appropriate element in the current row of lambda*I */
-
-          double sine, cosine;
-
-          double xk = gsl_vector_get (x, k);
-          double rkk = gsl_vector_get (work, k);
-          double skk = gsl_matrix_get (S, k, k);
-
-          if (skk == 0)
-            {
-              continue;
-            }
-
-          if (fabs (rkk) < fabs (skk))
-            {
-              double cotangent = rkk / skk;
-              sine = 0.5 / sqrt (0.25 + 0.25 * cotangent * cotangent);
-              cosine = sine * cotangent;
-            }
-          else
-            {
-              double tangent = skk / rkk;
-              cosine = 0.5 / sqrt (0.25 + 0.25 * tangent * tangent);
-              sine = cosine * tangent;
-            }
-
-          /* Compute the modified diagonal element of r and the
-             modified element of [b,0] */
-
-          {
-            double new_rkk = cosine * rkk + sine * skk;
-            double new_xk = cosine * xk + sine * bj;
-            
-            bj = -sine * xk + cosine * bj;
-
-            gsl_vector_set(work, k, new_rkk);
-            gsl_matrix_set(S, k, k, new_rkk);
-            gsl_vector_set(x, k, new_xk);
-          }
-
-          /* Accumulate the transformation in the row of s */
-
-          for (i = k + 1; i < N; i++)
-            {
-              double sik = gsl_matrix_get (S, i, k);
-              double sii = gsl_matrix_get (S, i, i);
-              
-              double new_sik = cosine * sik + sine * sii;
-              double new_sii = -sine * sik + cosine * sii;
-
-              gsl_matrix_set(S, i, k, new_sik);
-              gsl_matrix_set(S, i, i, new_sii);
-            }
+          /* x = S^{-1} (Q^T [ b ; 0 ])(0:N-1) */
+          gsl_vector_memcpy(&b1.vector, b);
+          status = gsl_linalg_QR_UD_lssolve(S, Y, T, &bb.vector, &xx.vector, work);
+          gsl_vector_memcpy(x, &x1.vector);
         }
+
+      gsl_matrix_free(Y);
+      gsl_matrix_free(T);
+      gsl_vector_free(v);
+
+      return status;
     }
-
-  /* solve: S^T x = rhs in place */
-  gsl_blas_dtrsv(CblasLower, CblasTrans, CblasNonUnit, S, x);
-
-  return GSL_SUCCESS;
 }

@@ -34,6 +34,7 @@ static int test_COD_lssolve_eps(const gsl_matrix * m, const double * actual, con
 static int test_COD_lssolve(void);
 static int test_COD_lssolve2_eps(const double lambda, const gsl_matrix * A, const gsl_vector * b, const double eps, const char *desc);
 static int test_COD_lssolve2(gsl_rng * r);
+static int test_COD_minnorm(gsl_rng * r);
 
 static int
 test_COD_decomp_eps(const gsl_matrix * m, const double eps, const char *desc)
@@ -124,7 +125,17 @@ test_COD_decomp(gsl_rng *r)
   test_COD_decomp_eps(vander2, 1.0e1 * GSL_DBL_EPSILON, "COD_decomp vander(2)");
   test_COD_decomp_eps(vander3, 1.0e1 * GSL_DBL_EPSILON, "COD_decomp vander(3)");
   test_COD_decomp_eps(vander4, 1.0e1 * GSL_DBL_EPSILON, "COD_decomp vander(4)");
-  test_COD_decomp_eps(vander12, 1e-3, "COD_decomp vander(12)"); /* FIXME: large tolerance needed */
+  test_COD_decomp_eps(vander12, 1.0e3 * GSL_DBL_EPSILON, "COD_decomp vander(12)");
+
+  /* zero matrix (rank 0), and rank deficient wide matrices (several blocks of the RZ step) */
+  m = gsl_matrix_calloc(7, 4);
+  test_COD_decomp_eps(m, GSL_DBL_EPSILON, "COD_decomp zero");
+  gsl_matrix_free(m);
+
+  m = gsl_matrix_alloc(90, 160);
+  create_rank_matrix(75, m, r);
+  test_COD_decomp_eps(m, 1.0e3 * GSL_DBL_EPSILON, "COD_decomp rank 75");
+  gsl_matrix_free(m);
 
   return s;
 }
@@ -350,6 +361,147 @@ test_COD_lssolve2(gsl_rng * r)
   test_COD_lssolve2_eps(lambda, m, b, 1.0e6 * M * GSL_DBL_EPSILON, "COD_lssolve2 rank 278");
   gsl_matrix_free(m);
   gsl_vector_free(b);
+
+  return s;
+}
+
+/*
+minimum norm solutions, against the SVD of A: for a matrix of rank r
+(over- or underdetermined), gsl_linalg_COD_lssolve() gives the minimum
+norm least squares solution x = A^+ b, and gsl_linalg_COD_lssolve2()
+the Tikhonov solution x = V_r diag(s/(s^2 + lambda^2)) U_r^T b
+*/
+static int
+test_COD_minnorm(gsl_rng * r)
+{
+  int s = 0;
+  const size_t cases[][3] = { { 40, 60, 40 }, { 60, 40, 25 }, { 30, 80, 20 }, { 100, 90, 70 },
+                              { 50, 120, 45 }, { 7, 3, 0 }, { 3, 7, 0 }, { 5, 5, 5 } };
+  const double lambda = 0.3;
+  size_t c;
+
+  for (c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c)
+    {
+      const size_t M = cases[c][0];
+      const size_t N = cases[c][1];
+      const size_t rank0 = cases[c][2];
+      const size_t K = GSL_MIN(M, N);
+      const double eps = 1.0e5 * GSL_MAX(M, N) * GSL_DBL_EPSILON;
+      gsl_matrix * A = gsl_matrix_alloc(M, N);
+      gsl_matrix * QRZT = gsl_matrix_alloc(M, N);
+      gsl_vector * tau_Q = gsl_vector_alloc(K);
+      gsl_vector * tau_Z = gsl_vector_alloc(K);
+      gsl_vector * work = gsl_vector_alloc(N);
+      gsl_permutation * perm = gsl_permutation_alloc(N);
+      gsl_vector * b = gsl_vector_alloc(M);
+      gsl_vector * x = gsl_vector_alloc(N);
+      gsl_vector * x0 = gsl_vector_alloc(N);
+      gsl_vector * x1 = gsl_vector_alloc(N);
+      gsl_vector * res = gsl_vector_alloc(M);
+      gsl_vector * res0 = gsl_vector_alloc(M);
+      gsl_matrix * U = (M >= N) ? gsl_matrix_alloc(M, N) : gsl_matrix_alloc(N, M);
+      gsl_matrix * V = gsl_matrix_alloc(K, K);
+      gsl_vector * S = gsl_vector_alloc(K);
+      gsl_vector * wsvd = gsl_vector_alloc(K);
+      gsl_vector * c1 = gsl_vector_alloc(K);
+      gsl_matrix * Sr = gsl_matrix_alloc(GSL_MAX(rank0, 1), GSL_MAX(rank0, 1));
+      gsl_vector * wr = gsl_vector_alloc(GSL_MAX(rank0, 1));
+      gsl_matrix_view Ul, Vr;
+      double xnorm;
+      size_t rank, j;
+      char desc[64];
+
+      sprintf(desc, "COD minimum norm (%lu,%lu) rank %lu", (unsigned long) M, (unsigned long) N, (unsigned long) rank0);
+
+      if (rank0 > 0)
+        create_rank_matrix(rank0, A, r);
+      else
+        gsl_matrix_set_zero(A);
+
+      create_random_vector(b, r);
+
+      gsl_matrix_memcpy(QRZT, A);
+      s += gsl_linalg_COD_decomp(QRZT, tau_Q, tau_Z, perm, &rank, work);
+      gsl_test(rank != rank0, "%s: rank %lu", desc, (unsigned long) rank);
+
+      /* SVD: A = Ul diag(S) Vr^T, Ul M-by-K, Vr N-by-K */
+      if (M >= N)
+        {
+          gsl_matrix_memcpy(U, A);
+          gsl_linalg_SV_decomp(U, V, S, wsvd);
+          Ul = gsl_matrix_submatrix(U, 0, 0, M, K);
+          Vr = gsl_matrix_submatrix(V, 0, 0, N, K);
+        }
+      else
+        {
+          gsl_matrix_transpose_memcpy(U, A);
+          gsl_linalg_SV_decomp(U, V, S, wsvd);
+          Ul = gsl_matrix_submatrix(V, 0, 0, M, K);
+          Vr = gsl_matrix_submatrix(U, 0, 0, N, K);
+        }
+
+      /* c1 = Ul^T b, scaled by the filter of the first rank0 singular values */
+      gsl_blas_dgemv(CblasTrans, 1.0, &Ul.matrix, b, 0.0, c1);
+
+      for (j = 0; j < K; ++j)
+        {
+          const double sj = gsl_vector_get(S, j);
+          const double cj = gsl_vector_get(c1, j);
+
+          gsl_vector_set(wsvd, j, (j < rank0) ? cj / sj : 0.0);
+          gsl_vector_set(c1, j, (j < rank0) ? cj * sj / (sj * sj + lambda * lambda) : 0.0);
+        }
+
+      /* minimum norm least squares solution */
+      gsl_blas_dgemv(CblasNoTrans, 1.0, &Vr.matrix, wsvd, 0.0, x0);
+      s += gsl_linalg_COD_lssolve(QRZT, tau_Q, tau_Z, perm, rank, b, x, res);
+
+      gsl_vector_memcpy(res0, b);
+      gsl_blas_dgemv(CblasNoTrans, -1.0, A, x0, 1.0, res0);
+
+      xnorm = gsl_blas_dnrm2(x0);
+      for (j = 0; j < N; ++j)
+        gsl_test_abs(gsl_vector_get(x, j), gsl_vector_get(x0, j), eps * GSL_MAX(xnorm, 1.0),
+                     "%s: x(%lu)", desc, (unsigned long) j);
+      for (j = 0; j < M; ++j)
+        gsl_test_abs(gsl_vector_get(res, j), gsl_vector_get(res0, j), eps * GSL_MAX(xnorm, 1.0),
+                     "%s: residual(%lu)", desc, (unsigned long) j);
+
+      /* Tikhonov solution */
+      gsl_blas_dgemv(CblasNoTrans, 1.0, &Vr.matrix, c1, 0.0, x1);
+      s += gsl_linalg_COD_lssolve2(lambda, QRZT, tau_Q, tau_Z, perm, rank, b, x, res, Sr, wr);
+
+      gsl_vector_memcpy(res0, b);
+      gsl_blas_dgemv(CblasNoTrans, -1.0, A, x1, 1.0, res0);
+
+      xnorm = gsl_blas_dnrm2(x1);
+      for (j = 0; j < N; ++j)
+        gsl_test_abs(gsl_vector_get(x, j), gsl_vector_get(x1, j), eps * GSL_MAX(xnorm, 1.0),
+                     "%s: Tikhonov x(%lu)", desc, (unsigned long) j);
+      for (j = 0; j < M; ++j)
+        gsl_test_abs(gsl_vector_get(res, j), gsl_vector_get(res0, j), eps * GSL_MAX(xnorm, 1.0),
+                     "%s: Tikhonov residual(%lu)", desc, (unsigned long) j);
+
+      gsl_matrix_free(A);
+      gsl_matrix_free(QRZT);
+      gsl_vector_free(tau_Q);
+      gsl_vector_free(tau_Z);
+      gsl_vector_free(work);
+      gsl_permutation_free(perm);
+      gsl_vector_free(b);
+      gsl_vector_free(x);
+      gsl_vector_free(x0);
+      gsl_vector_free(x1);
+      gsl_vector_free(res);
+      gsl_vector_free(res0);
+      gsl_matrix_free(U);
+      gsl_matrix_free(V);
+      gsl_vector_free(S);
+      gsl_vector_free(wsvd);
+      gsl_vector_free(c1);
+      gsl_matrix_free(Sr);
+      gsl_vector_free(wr);
+    }
 
   return s;
 }

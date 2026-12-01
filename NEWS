@@ -6,6 +6,7 @@
    - Level 3 BLAS QRPT
    - Level 3 BLAS bidiagonalization
    - Level 3 BLAS LQ
+   - Level 3 COD
    - new QR helper functions
    - various bug fixes
 

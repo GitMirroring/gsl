@@ -1452,20 +1452,23 @@ values of :math:`\lambda` using QR factorizations of the left hand side matrix.
 .. function:: int gsl_linalg_COD_decomp (gsl_matrix * A, gsl_vector * tau_Q, gsl_vector * tau_Z, gsl_permutation * p, size_t * rank, gsl_vector * work)
               int gsl_linalg_COD_decomp_e (gsl_matrix * A, gsl_vector * tau_Q, gsl_vector * tau_Z, gsl_permutation * p, double tol, size_t * rank, gsl_vector * work)
 
-   These functions factor the :math:`M`-by-:math:`N` matrix :data:`A` into the decomposition :math:`A = Q R Z P^T`. The rank of :data:`A`
+   These functions factor the :math:`M`-by-:math:`N` matrix :data:`A` into the decomposition :math:`A P = Q R Z^T`. The rank of :data:`A`
    is computed as the number of diagonal elements of :math:`R` greater than the tolerance :data:`tol` and output in :data:`rank`.
    If :data:`tol` is not specified, a default value is used (see :func:`gsl_linalg_QRPT_rank`). On output, the permutation
    matrix :math:`P` is stored in :data:`p`. The matrix :math:`R_{11}` is stored in the upper :data:`rank`-by-:data:`rank` block of :data:`A`.
    The matrices :math:`Q` and :math:`Z` are encoded in packed storage in :data:`A` on output. The vectors :data:`tau_Q` and :data:`tau_Z`
    contain the Householder scalars corresponding to the matrices :math:`Q` and :math:`Z` respectively and must be
    of length :math:`k = \min(M,N)`. The vector :data:`work` is additional workspace of length :math:`N`.
+   The decomposition uses :func:`gsl_linalg_QRPT_decomp` followed by a blocked :math:`RZ`
+   decomposition of :math:`( R_{11} \; R_{12} )`, both with Level 3 BLAS.
 
 .. function:: int gsl_linalg_COD_lssolve (const gsl_matrix * QRZT, const gsl_vector * tau_Q, const gsl_vector * tau_Z, const gsl_permutation * p, const size_t rank, const gsl_vector * b, gsl_vector * x, gsl_vector * residual)
 
-   This function finds the unique minimum norm least squares solution to the overdetermined
-   system :math:`A x = b` where the matrix :data:`A` has more rows than
-   columns.  The least squares solution minimizes the Euclidean norm of the
-   residual, :math:`||b - A x||` as well as the norm of the solution :math:`||x||`.  The routine requires as input 
+   This function finds the unique minimum norm least squares solution to the
+   system :math:`A x = b`, which may be overdetermined (:math:`M > N`) or
+   underdetermined (:math:`M < N`), and rank deficient. The least squares solution minimizes the Euclidean norm of the
+   residual, :math:`||b - A x||` as well as the norm of the solution :math:`||x||`, for the matrix of
+   rank :data:`rank` in which :math:`R_{22}` is set to zero; for :data:`rank` = 0, :math:`x = 0`.  The routine requires as input 
    the :math:`QRZT` decomposition of :math:`A` into (:data:`QRZT`, :data:`tau_Q`, :data:`tau_Z`, :data:`p`, :data:`rank`)
    given by :func:`gsl_linalg_COD_decomp`.  The solution is returned in :data:`x`.  The
    residual, :math:`b - Ax`, is computed as a by-product and stored in :data:`residual`.
@@ -1478,6 +1481,8 @@ values of :math:`\lambda` using QR factorizations of the left hand side matrix.
    given by :func:`gsl_linalg_COD_decomp`. The parameter :math:`\lambda` is supplied in :data:`lambda`.  The solution
    is returned in :data:`x`. The residual, :math:`b - Ax`, is stored in :data:`residual` on output. :data:`S` is additional
    workspace of size :data:`rank`-by-:data:`rank`. :data:`work` is additional workspace of length :data:`rank`.
+   As for :func:`gsl_linalg_COD_lssolve`, :data:`A` may have any dimensions. The system for :math:`y_1`
+   is solved with :func:`gsl_linalg_QR_UD_decomp`.
 
 .. function:: int gsl_linalg_COD_unpack (const gsl_matrix * QRZT, const gsl_vector * tau_Q, const gsl_vector * tau_Z, const size_t rank, gsl_matrix * Q, gsl_matrix * R, gsl_matrix * Z)
 
@@ -1491,8 +1496,8 @@ values of :math:`\lambda` using QR factorizations of the left hand side matrix.
    This function multiplies the input matrix :data:`A` on the right by :data:`Z`,
    :math:`A' = A Z` using the encoded :math:`QRZT` decomposition
    (:data:`QRZT`, :data:`tau_Z`, :data:`rank`). :data:`A` must have :math:`N` columns but may
-   have any number of rows. Additional workspace of length :math:`M` is provided
-   in :data:`work`.
+   have any number of rows. The vector :data:`work` of length :math:`M` (the number of rows of :data:`A`)
+   is no longer used, and is kept for compatibility; the reflectors are applied in blocks with Level 3 BLAS.
 
 .. index:: SVD, singular value decomposition
 
