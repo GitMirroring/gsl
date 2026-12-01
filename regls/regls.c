@@ -70,6 +70,7 @@
 #define REGLS_NB 32
 
 static int regls_alloc_L (gsl_regls_workspace * w);
+static int regls_alloc_rhs (const size_t k, gsl_regls_workspace * w);
 static int regls_fold (const size_t n, const size_t j0, gsl_matrix * S, const size_t m,
                        gsl_regls_workspace * w);
 static int regls_reduce (const gsl_matrix * X, const gsl_vector * y, const gsl_vector * weights,
@@ -109,7 +110,7 @@ gsl_regls_alloc (const size_t N)
   w->beta = gsl_vector_alloc (N);
   w->W = gsl_matrix_alloc (N + 1, N + 1);
   w->T = gsl_matrix_alloc (GSL_MIN (REGLS_NB, N + 1), N + 1);
-  w->SVwork = gsl_matrix_alloc (REGLS_NB, 5 * N + 3);
+  w->SVwork = gsl_matrix_alloc (REGLS_NB, 6 * N + 3);
   w->AB = gsl_matrix_alloc (REGLS_BLOCK_ROWS, N + 1);
   w->work = gsl_vector_alloc (N);
   w->work2 = gsl_vector_alloc (N);
@@ -128,6 +129,9 @@ gsl_regls_alloc (const size_t N)
   w->L_type = GSL_REGLS_L_IDENTITY;
   w->ns = N;
   w->nnull = 0;
+  w->nrhs = 1;
+  w->irhs = 0;
+  w->krhs = 1;
 
   return w;
 }
@@ -157,6 +161,10 @@ gsl_regls_free (gsl_regls_workspace * w)
   if (w->W) gsl_matrix_free (w->W);
   if (w->T) gsl_matrix_free (w->T);
   if (w->SVwork) gsl_matrix_free (w->SVwork);
+  if (w->Z) gsl_matrix_free (w->Z);
+  if (w->rhos) gsl_vector_free (w->rhos);
+  if (w->HZ) gsl_matrix_free (w->HZ);
+  if (w->Beta) gsl_matrix_free (w->Beta);
   if (w->AB) gsl_matrix_free (w->AB);
   if (w->work) gsl_vector_free (w->work);
   if (w->work2) gsl_vector_free (w->work2);
@@ -241,6 +249,8 @@ gsl_regls_set_reduced (const gsl_matrix * R, const gsl_vector * z, const double 
         }
 
       w->M = M;
+      w->nrhs = 1;
+      w->irhs = 0;
       w->set = 1;
       w->sf_valid = 0;
       w->svd_valid = 0;
@@ -250,7 +260,22 @@ gsl_regls_set_reduced (const gsl_matrix * R, const gsl_vector * z, const double 
     }
 }
 
-/* the reduced system of right hand side i of a TSQR accumulation */
+/*
+gsl_regls_set_tsqr()
+  Set the reduced system of a TSQR accumulation
+
+Inputs: t - TSQR workspace of N parameters and k right hand sides
+        i - active right hand side, i < k
+        w - workspace
+
+Return: success/error
+
+Notes:
+1) All k right hand sides are stored: gsl_regls_select_rhs() changes the
+active one without setting the system again, and the singular values and
+the coefficients beta are computed once, for all of them
+*/
+
 int
 gsl_regls_set_tsqr (const gsl_tsqr_workspace * t, const size_t i, gsl_regls_workspace * w)
 {
@@ -264,13 +289,89 @@ gsl_regls_set_tsqr (const gsl_tsqr_workspace * t, const size_t i, gsl_regls_work
     }
   else
     {
+      const size_t N = w->N;
+      const size_t k = t->k;
       const gsl_matrix * Rt = gsl_tsqr_matrix_ptr (t);
-      gsl_matrix_const_view R = gsl_matrix_const_submatrix (Rt, 0, 0, w->N, w->N);
-      gsl_vector_const_view z = gsl_matrix_const_subcolumn (Rt, w->N + i, 0, w->N);
+      gsl_matrix_const_view R = gsl_matrix_const_submatrix (Rt, 0, 0, N, N);
+      gsl_vector_const_view z = gsl_matrix_const_subcolumn (Rt, N + i, 0, N);
+      int status;
+      size_t j;
 
-      return gsl_regls_set_reduced (&R.matrix, &z.vector, gsl_tsqr_rnorm (i, t),
-                                    gsl_tsqr_nrows (t), w);
+      if (k > 1)
+        {
+          status = regls_alloc_rhs (k, w);
+          if (status)
+            return status;
+        }
+
+      status = gsl_regls_set_reduced (&R.matrix, &z.vector, gsl_tsqr_rnorm (i, t), gsl_tsqr_nrows (t), w);
+      if (status)
+        return status;
+
+      if (k > 1)
+        {
+          for (j = 0; j < k; ++j)
+            {
+              gsl_vector_const_view zj = gsl_matrix_const_subcolumn (Rt, N + j, 0, N);
+              gsl_vector_view Zj = gsl_matrix_column (w->Z, j);
+
+              gsl_vector_memcpy (&Zj.vector, &zj.vector);
+              gsl_vector_set (w->rhos, j, gsl_tsqr_rnorm (j, t));
+            }
+
+          w->nrhs = k;
+          w->irhs = i;
+        }
+
+      return GSL_SUCCESS;
     }
+}
+
+/*
+gsl_regls_select_rhs()
+  Change the active right hand side of a system set by
+gsl_regls_set_tsqr()
+
+Inputs: i - right hand side, i < gsl_regls_nrhs()
+        w - workspace
+
+Return: success/error
+
+Notes:
+1) The standard form, the singular values and the coefficients beta of
+all the right hand sides are kept; only the triangular factor of a
+solution is computed again
+*/
+
+int
+gsl_regls_select_rhs (const size_t i, gsl_regls_workspace * w)
+{
+  if (!w->set)
+    {
+      GSL_ERROR ("no least squares system has been set", GSL_EINVAL);
+    }
+  else if (i >= w->nrhs)
+    {
+      GSL_ERROR ("right hand side index must be less than the number of right hand sides", GSL_EINVAL);
+    }
+  else
+    {
+      if (i != w->irhs)
+        {
+          w->irhs = i;
+          w->fac_valid = 0;
+          regls_active_rhs (w);
+        }
+
+      return GSL_SUCCESS;
+    }
+}
+
+/* number of right hand sides of the system (1 unless set by gsl_regls_set_tsqr()) */
+size_t
+gsl_regls_nrhs (const gsl_regls_workspace * w)
+{
+  return w->nrhs;
 }
 
 /*
@@ -336,6 +437,8 @@ gsl_regls_set_dense (const gsl_matrix * X, const gsl_vector * y, const gsl_vecto
         return status;
 
       w->M = Mpos;
+      w->nrhs = 1;
+      w->irhs = 0;
       w->set = 1;
       w->sf_valid = 0;
       w->svd_valid = 0;
@@ -840,6 +943,54 @@ regls_alloc_L (gsl_regls_workspace * w)
 
       GSL_ERROR ("failed to allocate regularization matrix", GSL_ENOMEM);
     }
+
+  return GSL_SUCCESS;
+}
+
+/* allocate the storage of k right hand sides (if not yet large enough) */
+static int
+regls_alloc_rhs (const size_t k, gsl_regls_workspace * w)
+{
+  const size_t N = w->N;
+
+  if (w->Z != NULL && w->krhs >= k)
+    return GSL_SUCCESS;
+
+  if (w->Z) gsl_matrix_free (w->Z);
+  if (w->rhos) gsl_vector_free (w->rhos);
+  if (w->HZ) gsl_matrix_free (w->HZ);
+  if (w->Beta) gsl_matrix_free (w->Beta);
+  if (w->SVwork) gsl_matrix_free (w->SVwork);
+
+  w->Z = gsl_matrix_alloc (N, k);
+  w->rhos = gsl_vector_alloc (k);
+  w->HZ = gsl_matrix_alloc (N, k);
+  w->Beta = gsl_matrix_alloc (N, k);
+  w->SVwork = gsl_matrix_alloc (REGLS_NB, 6 * N + 2 + k);
+
+  if (w->Z == NULL || w->rhos == NULL || w->HZ == NULL || w->Beta == NULL || w->SVwork == NULL)
+    {
+      /* the workspace remains valid for one right hand side */
+      if (w->Z) gsl_matrix_free (w->Z);
+      if (w->rhos) gsl_vector_free (w->rhos);
+      if (w->HZ) gsl_matrix_free (w->HZ);
+      if (w->Beta) gsl_matrix_free (w->Beta);
+      if (w->SVwork) gsl_matrix_free (w->SVwork);
+
+      w->Z = NULL;
+      w->rhos = NULL;
+      w->HZ = NULL;
+      w->Beta = NULL;
+      w->SVwork = gsl_matrix_alloc (REGLS_NB, 6 * N + 3);
+      w->krhs = 1;
+      w->nrhs = 1;
+      w->irhs = 0;
+      w->set = 0;
+
+      GSL_ERROR ("failed to allocate right hand sides", GSL_ENOMEM);
+    }
+
+  w->krhs = k;
 
   return GSL_SUCCESS;
 }

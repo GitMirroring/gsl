@@ -173,8 +173,22 @@ Setting up the problem
 
 .. function:: int gsl_regls_set_tsqr (const gsl_tsqr_workspace * t, const size_t i, gsl_regls_workspace * w)
 
-   This function sets the system of right hand side :math:`i` from a
-   :type:`gsl_tsqr_workspace` with :math:`N` parameters.
+   This function sets the system from a :type:`gsl_tsqr_workspace` with
+   :math:`N` parameters, with its right hand side :math:`i` as the active
+   one. All the right hand sides of :data:`t` are stored.
+
+.. function:: int gsl_regls_select_rhs (const size_t i, gsl_regls_workspace * w)
+              size_t gsl_regls_nrhs (const gsl_regls_workspace * w)
+
+   The function :func:`gsl_regls_select_rhs` changes the active right hand
+   side of a system set by :func:`gsl_regls_set_tsqr` to :math:`i`, which
+   must be less than the number of right hand sides returned by
+   :func:`gsl_regls_nrhs`. The singular values of the standard form, and
+   the coefficients needed for the curves below, are computed once for all
+   the right hand sides, so that changing the active one costs only
+   :math:`O(N)` work; a solution for the new right hand side needs its own
+   triangular factorization. Systems set by :func:`gsl_regls_set_dense` or
+   :func:`gsl_regls_set_reduced` have one right hand side.
 
 .. function:: int gsl_regls_set_reduced (const gsl_matrix * R, const gsl_vector * z, const double rho, const size_t M, gsl_regls_workspace * w)
 

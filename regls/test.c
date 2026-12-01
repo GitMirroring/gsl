@@ -884,6 +884,139 @@ test_scaling (gsl_rng * r)
   gsl_vector_free (grid);
 }
 
+/*
+ * Several right hand sides of a TSQR accumulation: after
+ * gsl_regls_set_tsqr(), each right hand side selected with
+ * gsl_regls_select_rhs() gives the results of a workspace set with that
+ * right hand side alone (gsl_regls_set_reduced())
+ */
+static void
+test_multi_rhs (gsl_rng * r)
+{
+  const size_t M = 40, N = 9, K = 4, ng = 12;
+  gsl_matrix * AB = gsl_matrix_alloc (M, N + K);
+  gsl_matrix * L = gsl_matrix_calloc (N - 1, N);
+  gsl_vector * x0 = gsl_vector_alloc (N);
+  gsl_vector * x = gsl_vector_alloc (N);
+  gsl_vector * x1 = gsl_vector_alloc (N);
+  gsl_vector * grid = gsl_vector_alloc (ng);
+  gsl_vector * v = gsl_vector_alloc (ng);
+  gsl_vector * v1 = gsl_vector_alloc (ng);
+  gsl_tsqr_workspace * t = gsl_tsqr_alloc (N, K);
+  size_t i, j, rank, rank1;
+  int Lt, pass;
+
+  random_matrix (AB, r);
+  random_vector (x0, r, -0.5, 0.5);
+
+  for (i = 0; i < N - 1; ++i)
+    {
+      gsl_matrix_set (L, i, i, -1.0);
+      gsl_matrix_set (L, i, i + 1, 1.0);
+    }
+
+  gsl_tsqr_accumulate (AB, t);
+
+  /* L = I without prior, and first differences (null space) with a prior */
+  for (Lt = 0; Lt < 2; ++Lt)
+    {
+      gsl_regls_workspace * w = gsl_regls_alloc (N);
+      const gsl_matrix * Rt = gsl_tsqr_matrix_ptr (t);
+      gsl_matrix_const_view R = gsl_matrix_const_submatrix (Rt, 0, 0, N, N);
+      int s = 0;
+
+      s += gsl_regls_set_tsqr (t, 1, w);
+      gsl_test_int ((int) gsl_regls_nrhs (w), (int) K, "regls multi rhs L%d: number of right hand sides", Lt);
+
+      if (Lt == 1)
+        {
+          s += gsl_regls_set_L (L, w);
+          s += gsl_regls_set_prior (x0, w);
+        }
+
+      s += gsl_regls_lambda_grid (grid, w);
+
+      /* two passes over the right hand sides, the second in reverse order */
+      for (pass = 0; pass < 2; ++pass)
+        {
+          for (j = 0; j < K; ++j)
+            {
+              const size_t k = (pass == 0) ? j : K - 1 - j;
+              gsl_regls_workspace * w1 = gsl_regls_alloc (N);
+              gsl_vector_const_view z = gsl_matrix_const_subcolumn (Rt, N + k, 0, N);
+              double rnorm, snorm, rnorm1, snorm1, lam, lam1, G, G1;
+              int edge, edge1;
+
+              s += gsl_regls_set_reduced (&R.matrix, &z.vector, gsl_tsqr_rnorm (k, t), gsl_tsqr_nrows (t), w1);
+              gsl_test_int ((int) gsl_regls_nrhs (w1), 1, "regls multi rhs L%d: one right hand side", Lt);
+
+              if (Lt == 1)
+                {
+                  s += gsl_regls_set_L (L, w1);
+                  s += gsl_regls_set_prior (x0, w1);
+                }
+
+              s += gsl_regls_select_rhs (k, w);
+
+              s += gsl_regls_solve (0.2, x, &rnorm, &snorm, w);
+              s += gsl_regls_solve (0.2, x1, &rnorm1, &snorm1, w1);
+              gsl_test_rel (rnorm, rnorm1, 1.0e-12, "regls multi rhs L%d rhs %lu pass %d: rnorm", Lt, (unsigned long) k, pass);
+              gsl_test_rel (snorm, snorm1, 1.0e-12, "regls multi rhs L%d rhs %lu pass %d: snorm", Lt, (unsigned long) k, pass);
+              for (i = 0; i < N; ++i)
+                gsl_test_rel (gsl_vector_get (x, i), gsl_vector_get (x1, i), 1.0e-10, "regls multi rhs L%d rhs %lu pass %d: x[%lu]",
+                              Lt, (unsigned long) k, pass, (unsigned long) i);
+
+              s += gsl_regls_gcv_curve (grid, v, w);
+              s += gsl_regls_gcv_curve (grid, v1, w1);
+              for (i = 0; i < ng; ++i)
+                gsl_test_rel (gsl_vector_get (v, i), gsl_vector_get (v1, i), 1.0e-9, "regls multi rhs L%d rhs %lu pass %d: gcv[%lu]",
+                              Lt, (unsigned long) k, pass, (unsigned long) i);
+
+              s += gsl_regls_ml_curve (GSL_REGLS_NOISE_PROFILE, 0.0, grid, v, w);
+              s += gsl_regls_ml_curve (GSL_REGLS_NOISE_PROFILE, 0.0, grid, v1, w1);
+              for (i = 0; i < ng; ++i)
+                gsl_test_rel (gsl_vector_get (v, i), gsl_vector_get (v1, i), 1.0e-9, "regls multi rhs L%d rhs %lu pass %d: logml[%lu]",
+                              Lt, (unsigned long) k, pass, (unsigned long) i);
+
+              s += gsl_regls_gcv_min (grid, &lam, &G, &edge, w);
+              s += gsl_regls_gcv_min (grid, &lam1, &G1, &edge1, w1);
+              gsl_test_rel (G, G1, 1.0e-9, "regls multi rhs L%d rhs %lu pass %d: gcv minimum", Lt, (unsigned long) k, pass);
+
+              /* truncated SVD (singular vectors) */
+              s += gsl_regls_tsvd (1.0e-3, x, &rnorm, &snorm, &rank, w);
+              s += gsl_regls_tsvd (1.0e-3, x1, &rnorm1, &snorm1, &rank1, w1);
+              gsl_test_int ((int) rank, (int) rank1, "regls multi rhs L%d rhs %lu pass %d: tsvd rank", Lt, (unsigned long) k, pass);
+              for (i = 0; i < N; ++i)
+                gsl_test_rel (gsl_vector_get (x, i), gsl_vector_get (x1, i), 1.0e-9, "regls multi rhs L%d rhs %lu pass %d: tsvd x[%lu]",
+                              Lt, (unsigned long) k, pass, (unsigned long) i);
+
+              gsl_regls_free (w1);
+            }
+        }
+
+      gsl_test (s, "regls multi rhs L%d: calls", Lt);
+
+      /* errors */
+      {
+        gsl_error_handler_t * old = gsl_set_error_handler_off ();
+        gsl_test_int (gsl_regls_select_rhs (K, w), GSL_EINVAL, "regls multi rhs: index out of range");
+        gsl_set_error_handler (old);
+      }
+
+      gsl_regls_free (w);
+    }
+
+  gsl_matrix_free (AB);
+  gsl_matrix_free (L);
+  gsl_vector_free (x0);
+  gsl_vector_free (x);
+  gsl_vector_free (x1);
+  gsl_vector_free (grid);
+  gsl_vector_free (v);
+  gsl_vector_free (v1);
+  gsl_tsqr_free (t);
+}
+
 /* error returns, and the state of the workspace across changes of L, x0 and the system */
 static void
 test_errors_state (gsl_rng * r)
@@ -1179,6 +1312,7 @@ main (void)
   test_blocks (r);
   test_illcond_L (r);
   test_scaling (r);
+  test_multi_rhs (r);
   test_errors_state (r);
 
   gsl_rng_free (r);

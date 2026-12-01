@@ -69,6 +69,16 @@ typedef struct
   gsl_vector * z;          /* reduced right hand side, length N */
   int set;                 /* 1 if a system has been set */
 
+  /* right hand sides of a TSQR accumulation (gsl_regls_set_tsqr()); z, rho,
+     hz and beta are those of the active one */
+  size_t nrhs;             /* number of right hand sides, at least 1 */
+  size_t irhs;             /* active right hand side */
+  size_t krhs;             /* columns allocated in Z, HZ, Beta */
+  gsl_matrix * Z;          /* reduced right hand sides, N-by-krhs (nrhs > 1) */
+  gsl_vector * rhos;       /* their residual norms, length krhs */
+  gsl_matrix * HZ;         /* H^T zeff of each right hand side, N-by-krhs */
+  gsl_matrix * Beta;       /* U^T ys of each right hand side, N-by-krhs */
+
   gsl_regls_L_type L_type;
   gsl_vector * Ldiag;      /* diagonal of L, length N (GSL_REGLS_L_DIAG) */
   gsl_matrix * L;          /* N-by-N triangular factor of L (GSL_REGLS_L_MATRIX) */
@@ -109,7 +119,7 @@ typedef struct
   double fac_lambda;
 
   gsl_matrix * W;          /* workspace, (N+1)-by-(N+1) */
-  gsl_matrix * SVwork;     /* workspace of gsl_linalg_SV_values(), nb-by-(5*N+3) */
+  gsl_matrix * SVwork;     /* workspace of the SVD functions, nb-by-(6*N+2+krhs) */
   gsl_matrix * T;          /* block reflector, nb-by-(N+1) */
   gsl_matrix * AB;         /* block of rows, nrows-by-(N+1) */
   gsl_vector * work;       /* length N */
@@ -123,6 +133,8 @@ void gsl_regls_free (gsl_regls_workspace * w);
 int gsl_regls_set_reduced (const gsl_matrix * R, const gsl_vector * z, const double rho,
                            const size_t M, gsl_regls_workspace * w);
 int gsl_regls_set_tsqr (const gsl_tsqr_workspace * t, const size_t i, gsl_regls_workspace * w);
+int gsl_regls_select_rhs (const size_t i, gsl_regls_workspace * w);
+size_t gsl_regls_nrhs (const gsl_regls_workspace * w);
 int gsl_regls_set_dense (const gsl_matrix * X, const gsl_vector * y, const gsl_vector * weights,
                          gsl_regls_workspace * w);
 

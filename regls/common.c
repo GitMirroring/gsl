@@ -79,6 +79,7 @@ static int regls_tri_singular (const gsl_matrix * T, int * singular, gsl_regls_w
 static int regls_stdform_L (gsl_regls_workspace * w);
 static int regls_stdform (gsl_regls_workspace * w);
 static int regls_prepare (const int full, gsl_regls_workspace * w);
+static void regls_active_rhs (gsl_regls_workspace * w);
 static void regls_filter (const double s, const double lambda, double * f, double * g);
 static double regls_trace (const double lambda, const gsl_regls_workspace * w);
 
@@ -357,6 +358,10 @@ beta = U^T ys of its right hand side (if not already valid)
 Inputs: full - 0: singular values only (gsl_linalg_SV_values())
                1: also the right singular vectors w->V (which the caller
                   has allocated), for solutions from the SVD
+
+Notes:
+1) beta is computed for all the right hand sides of a TSQR accumulation
+(w->nrhs) in the same decomposition
         w    - workspace
 */
 
@@ -378,53 +383,34 @@ regls_prepare (const int full, gsl_regls_workspace * w)
   if (status)
     return status;
 
-  /* zeff = z - R x0 */
-  gsl_vector_memcpy (w->zeff, w->z);
-  if (w->prior)
-    gsl_blas_dgemv (CblasNoTrans, -1.0, w->R, w->x0, 1.0, w->zeff);
-
   {
     const size_t ns = w->ns;
+    const size_t nnull = w->nnull;
+    const size_t K = w->nrhs;
+    const int general = (w->L_type == GSL_REGLS_L_MATRIX && !w->sf_full);
     gsl_matrix_view Xs = gsl_matrix_submatrix (w->W, 0, 0, ns, ns);
     gsl_vector_view S = gsl_vector_subvector (w->S, 0, ns);
-    gsl_vector_view work = gsl_vector_subvector (w->work, 0, ns);
     gsl_vector_view beta = gsl_vector_subvector (w->beta, 0, ns);
-    gsl_vector_view ys = gsl_vector_subvector (w->work2, 0, ns);
+    gsl_matrix_view B = (K > 1) ? gsl_matrix_submatrix (w->Beta, 0, 0, ns, K)
+                                : gsl_matrix_view_vector (&beta.vector, ns, 1);
     double tol;
-    size_t i;
+    size_t i, j;
 
-    /* standard form matrix and right hand side */
+    /* standard form matrix */
     if (w->L_type == GSL_REGLS_L_MATRIX && w->sf_full)
       {
         /* Xs = R L^{-1} */
         gsl_matrix_memcpy (&Xs.matrix, w->R);
         gsl_blas_dtrsm (CblasRight, CblasUpper, CblasNoTrans, CblasNonUnit, 1.0, w->L, &Xs.matrix);
-        gsl_vector_memcpy (&ys.vector, w->zeff);
       }
-    else if (w->L_type == GSL_REGLS_L_MATRIX)
+    else if (general)
       {
-        gsl_matrix_const_view Xs0 = gsl_matrix_const_submatrix (w->H, w->nnull, 0, ns, ns);
-        gsl_vector_const_view ys0 = gsl_vector_const_subvector (w->hz, w->nnull, ns);
-
-        gsl_vector_memcpy (w->hz, w->zeff);
-
-        if (w->nnull > 0)
-          {
-            gsl_matrix_const_view Ho = gsl_matrix_const_submatrix (w->H, 0, ns, N, w->nnull);
-            gsl_vector_const_view tau = gsl_vector_const_subvector (w->Htau, 0, w->nnull);
-
-            status = gsl_linalg_QR_QTvec (&Ho.matrix, &tau.vector, w->hz);
-            if (status)
-              return status;
-          }
-
+        gsl_matrix_const_view Xs0 = gsl_matrix_const_submatrix (w->H, nnull, 0, ns, ns);
         gsl_matrix_memcpy (&Xs.matrix, &Xs0.matrix);
-        gsl_vector_memcpy (&ys.vector, &ys0.vector);
       }
     else
       {
         gsl_matrix_memcpy (&Xs.matrix, w->R);
-        gsl_vector_memcpy (&ys.vector, w->zeff);
 
         if (w->L_type == GSL_REGLS_L_DIAG)
           {
@@ -436,25 +422,67 @@ regls_prepare (const int full, gsl_regls_workspace * w)
           }
       }
 
+    /*
+     * standard form right hand sides ys, in the columns of B: for each
+     * right hand side, zeff = z - R x0 and hz = H^T zeff (zeff itself if
+     * the null space of L is not eliminated)
+     */
+    for (j = 0; j < K; ++j)
+      {
+        gsl_vector_view hz = (K > 1) ? gsl_matrix_column (w->HZ, j) : gsl_vector_subvector (w->hz, 0, N);
+        gsl_vector_const_view ys = gsl_vector_const_subvector (&hz.vector, general ? nnull : 0, ns);
+        gsl_vector_view bj = gsl_matrix_column (&B.matrix, j);
+
+        if (K > 1)
+          {
+            gsl_vector_const_view zj = gsl_matrix_const_column (w->Z, j);
+            gsl_vector_memcpy (&hz.vector, &zj.vector);
+          }
+        else
+          {
+            gsl_vector_memcpy (&hz.vector, w->z);
+          }
+
+        if (w->prior)
+          gsl_blas_dgemv (CblasNoTrans, -1.0, w->R, w->x0, 1.0, &hz.vector);
+
+        if (general && nnull > 0)
+          {
+            gsl_matrix_const_view Ho = gsl_matrix_const_submatrix (w->H, 0, ns, N, nnull);
+            gsl_vector_const_view tau = gsl_vector_const_subvector (w->Htau, 0, nnull);
+
+            status = gsl_linalg_QR_QTvec (&Ho.matrix, &tau.vector, &hz.vector);
+            if (status)
+              return status;
+          }
+
+        gsl_vector_memcpy (&bj.vector, &ys.vector);
+      }
+
     w->fac_valid = 0; /* W is used */
     w->svd_valid = 0;
 
     if (full)
       {
         gsl_matrix_view V = gsl_matrix_submatrix (w->V, 0, 0, ns, ns);
+        gsl_vector_view ys = gsl_vector_subvector (w->work2, 0, ns);
 
-        status = gsl_linalg_SV_decomp (&Xs.matrix, &V.matrix, &S.vector, &work.vector);
+        status = gsl_linalg_SV_decomp2 (&Xs.matrix, &V.matrix, &S.vector, w->SVwork);
         if (status)
           return status;
 
-        gsl_blas_dgemv (CblasTrans, 1.0, &Xs.matrix, &ys.vector, 0.0, &beta.vector);
+        /* beta = U^T ys */
+        for (j = 0; j < K; ++j)
+          {
+            gsl_vector_view bj = gsl_matrix_column (&B.matrix, j);
+
+            gsl_vector_memcpy (&ys.vector, &bj.vector);
+            gsl_blas_dgemv (CblasTrans, 1.0, &Xs.matrix, &ys.vector, 0.0, &bj.vector);
+          }
       }
     else
       {
-        gsl_matrix_view B = gsl_matrix_view_vector (&beta.vector, ns, 1);
-
-        gsl_vector_memcpy (&beta.vector, &ys.vector);
-
+        /* singular values and beta = U^T ys of all the right hand sides */
         status = gsl_linalg_SV_values (&Xs.matrix, &B.matrix, NULL, &S.vector, w->SVwork);
         if (status)
           return status;
@@ -477,7 +505,38 @@ regls_prepare (const int full, gsl_regls_workspace * w)
   w->svd_valid = 1;
   w->svd_full = full;
 
+  /* hz and beta of the active right hand side */
+  regls_active_rhs (w);
+
   return GSL_SUCCESS;
+}
+
+/*
+regls_active_rhs()
+  Copy the quantities of the active right hand side, of several
+(w->nrhs > 1), to w->z, w->rho and, if the singular values are valid,
+w->hz and w->beta
+*/
+
+static void
+regls_active_rhs (gsl_regls_workspace * w)
+{
+  if (w->nrhs > 1)
+    {
+      gsl_vector_const_view z = gsl_matrix_const_column (w->Z, w->irhs);
+
+      gsl_vector_memcpy (w->z, &z.vector);
+      w->rho = gsl_vector_get (w->rhos, w->irhs);
+
+      if (w->svd_valid)
+        {
+          gsl_vector_const_view hz = gsl_matrix_const_column (w->HZ, w->irhs);
+          gsl_vector_const_view beta = gsl_matrix_const_column (w->Beta, w->irhs);
+
+          gsl_vector_memcpy (w->hz, &hz.vector);
+          gsl_vector_memcpy (w->beta, &beta.vector);
+        }
+    }
 }
 
 /*
