@@ -897,3 +897,259 @@ test_QRc_T(gsl_rng * r)
 
   return s;
 }
+
+/*
+ * gsl_linalg_complex_QR_UR_decomp() (type 0), _QR_UZ_decomp() (1) and
+ * _QR_UU_decomp() (2) of [ S ; A ], S N-by-N upper triangular and A M-by-N
+ * dense (0), upper trapezoidal (1: its last N rows a triangle) or upper
+ * triangular (2: M = N).
+ *
+ * With T N-by-N: Q R = [ R - T R ; -V T R ] = [ S ; A ], and the diagonal
+ * of R is real. With T nb-by-N (panels): the same R and V. The parts of S
+ * and A which are zero by their structure are filled with other values,
+ * which must be neither referenced nor changed.
+ */
+static int
+test_QRc_U_decomp_eps(const int type, const size_t M, const size_t N, const size_t nb, const double eps,
+                      gsl_rng * r)
+{
+  int s = 0;
+  const char * names[] = { "complex QR_UR_decomp", "complex QR_UZ_decomp", "complex QR_UU_decomp" };
+  gsl_matrix_complex * S = gsl_matrix_complex_alloc(N, N);     /* clean */
+  gsl_matrix_complex * A = gsl_matrix_complex_alloc(M, N);
+  gsl_matrix_complex * R = gsl_matrix_complex_alloc(N, N);     /* with other values in the zero parts */
+  gsl_matrix_complex * V = gsl_matrix_complex_alloc(M, N);
+  gsl_matrix_complex * R2 = gsl_matrix_complex_alloc(N, N);
+  gsl_matrix_complex * V2 = gsl_matrix_complex_alloc(M, N);
+  gsl_matrix_complex * T = gsl_matrix_complex_alloc(N, N);
+  gsl_matrix_complex * T2 = gsl_matrix_complex_alloc(nb, N);
+  gsl_matrix_complex * B1 = gsl_matrix_complex_calloc(N, N);
+  gsl_matrix_complex * B2 = gsl_matrix_complex_alloc(M, N);
+  gsl_matrix_complex * Rc = gsl_matrix_complex_calloc(N, N);
+  gsl_matrix_complex * Vc = gsl_matrix_complex_calloc(M, N);
+  const gsl_complex junk = gsl_complex_rect(1.0e3, -2.0e3);
+  char desc[128];
+  size_t i, j;
+
+  sprintf(desc, "%s (%lu,%lu) nb=%lu", names[type], (unsigned long) M, (unsigned long) N, (unsigned long) nb);
+
+  create_random_complex_matrix(S, r);
+  create_random_complex_matrix(A, r);
+
+  gsl_matrix_complex_memcpy(R, S);
+  gsl_matrix_complex_memcpy(V, A);
+
+  for (i = 0; i < N; ++i)
+    {
+      for (j = 0; j < i; ++j)
+        {
+          gsl_matrix_complex_set(S, i, j, GSL_COMPLEX_ZERO);
+          gsl_matrix_complex_set(R, i, j, junk);
+        }
+    }
+
+  if (type > 0)
+    {
+      /* the last N rows of A: upper triangular */
+      for (i = 0; i < N; ++i)
+        {
+          for (j = 0; j < i; ++j)
+            {
+              gsl_matrix_complex_set(A, M - N + i, j, GSL_COMPLEX_ZERO);
+              gsl_matrix_complex_set(V, M - N + i, j, junk);
+            }
+        }
+    }
+
+  gsl_matrix_complex_memcpy(R2, R);
+  gsl_matrix_complex_memcpy(V2, V);
+
+  if (type == 0)
+    {
+      s += gsl_linalg_complex_QR_UR_decomp(R, V, T);
+      s += gsl_linalg_complex_QR_UR_decomp(R2, V2, T2);
+    }
+  else if (type == 1)
+    {
+      s += gsl_linalg_complex_QR_UZ_decomp(R, V, T);
+      s += gsl_linalg_complex_QR_UZ_decomp(R2, V2, T2);
+    }
+  else
+    {
+      s += gsl_linalg_complex_QR_UU_decomp(R, V, T);
+      s += gsl_linalg_complex_QR_UU_decomp(R2, V2, T2);
+    }
+
+  /* the other values are unchanged; clean copies Rc, Vc of the factors */
+  for (i = 0; i < N; ++i)
+    {
+      for (j = 0; j < N; ++j)
+        {
+          if (j < i)
+            {
+              const gsl_complex z = gsl_matrix_complex_get(R, i, j);
+              gsl_test(!(GSL_REAL(z) == GSL_REAL(junk) && GSL_IMAG(z) == GSL_IMAG(junk)), "%s lower triangle of S (%lu,%lu) unchanged",
+                       desc, (unsigned long) i, (unsigned long) j);
+            }
+          else
+            {
+              gsl_matrix_complex_set(Rc, i, j, gsl_matrix_complex_get(R, i, j));
+            }
+        }
+
+      gsl_test_abs(GSL_IMAG(gsl_matrix_complex_get(R, i, i)), 0.0, 0.0, "%s R(%lu,%lu) real", desc, (unsigned long) i, (unsigned long) i);
+    }
+
+  for (i = 0; i < M; ++i)
+    {
+      for (j = 0; j < N; ++j)
+        {
+          if (type > 0 && i >= M - N && j < i - (M - N))
+            {
+              const gsl_complex z = gsl_matrix_complex_get(V, i, j);
+              gsl_test(!(GSL_REAL(z) == GSL_REAL(junk) && GSL_IMAG(z) == GSL_IMAG(junk)), "%s zero part of A (%lu,%lu) unchanged",
+                       desc, (unsigned long) i, (unsigned long) j);
+              gsl_matrix_complex_set(V2, i, j, GSL_COMPLEX_ZERO);
+            }
+          else
+            {
+              gsl_matrix_complex_set(Vc, i, j, gsl_matrix_complex_get(V, i, j));
+            }
+        }
+    }
+
+  /* B1 = R - T R, B2 = -V T R */
+  gsl_matrix_complex_tricpy(CblasUpper, CblasNonUnit, B1, T);
+  gsl_blas_ztrmm(CblasRight, CblasUpper, CblasNoTrans, CblasNonUnit, GSL_COMPLEX_ONE, Rc, B1);   /* B1 = T R */
+  gsl_blas_zgemm(CblasNoTrans, CblasNoTrans, GSL_COMPLEX_NEGONE, Vc, B1, GSL_COMPLEX_ZERO, B2);  /* B2 = -V T R */
+  gsl_matrix_complex_sub(B1, Rc);
+  gsl_matrix_complex_scale(B1, GSL_COMPLEX_NEGONE);                                              /* B1 = R - T R */
+
+  s += test_matrix_normwise_complex(B1, S, eps, desc, " S");
+  s += test_matrix_normwise_complex(B2, A, eps, desc, " A");
+
+  /* panels of nb columns: the same factors */
+  for (i = 0; i < N; ++i)
+    {
+      for (j = 0; j < i; ++j)
+        gsl_matrix_complex_set(R2, i, j, GSL_COMPLEX_ZERO);
+    }
+
+  s += test_matrix_normwise_complex(R2, Rc, eps, desc, " R, panels");
+  s += test_matrix_normwise_complex(V2, Vc, eps, desc, " V, panels");
+
+  gsl_matrix_complex_free(S);
+  gsl_matrix_complex_free(A);
+  gsl_matrix_complex_free(R);
+  gsl_matrix_complex_free(V);
+  gsl_matrix_complex_free(R2);
+  gsl_matrix_complex_free(V2);
+  gsl_matrix_complex_free(T);
+  gsl_matrix_complex_free(T2);
+  gsl_matrix_complex_free(B1);
+  gsl_matrix_complex_free(B2);
+  gsl_matrix_complex_free(Rc);
+  gsl_matrix_complex_free(Vc);
+
+  return s;
+}
+
+static int
+test_QRc_U_decomp(gsl_rng * r)
+{
+  int s = 0;
+  const size_t nbs[] = { 1, 2, 3, 5 };
+  size_t M, N, k = 0;
+
+  for (N = 1; N <= 24; ++N)
+    {
+      const double eps = 1.0e4 * N * GSL_DBL_EPSILON;
+      const size_t nb = GSL_MIN(nbs[(k++) % 4], N);
+
+      /* triangle on top of rectangle: any M */
+      for (M = 1; M <= 30; M += 1 + M / 4)
+        s += test_QRc_U_decomp_eps(0, M, N, nb, eps, r);
+
+      /* triangle on top of trapezoid: M >= N */
+      for (M = N; M <= N + 9; M += 3)
+        s += test_QRc_U_decomp_eps(1, M, N, nb, eps, r);
+
+      /* triangle on top of triangle */
+      s += test_QRc_U_decomp_eps(2, N, N, nb, eps, r);
+    }
+
+  return s;
+}
+
+/*
+ * gsl_linalg_complex_tri_rcond(): an estimate, within a factor of 3, of
+ * 1 / (||A||_1 ||A^{-1}||_1), with the inverse of gsl_linalg_complex_tri_invert();
+ * 0 for a singular matrix
+ */
+static int
+test_tri_rcond_complex(gsl_rng * r)
+{
+  int s = 0;
+  size_t N, i, j;
+  int lower;
+
+  for (N = 1; N <= 20; ++N)
+    {
+      for (lower = 0; lower < 2; ++lower)
+        {
+          const CBLAS_UPLO_t Uplo = lower ? CblasLower : CblasUpper;
+          gsl_matrix_complex * A = gsl_matrix_complex_alloc(N, N);
+          gsl_matrix_complex * Ainv = gsl_matrix_complex_alloc(N, N);
+          gsl_vector * work = gsl_vector_alloc(6 * N);
+          double rcond, norm = 0.0, norminv = 0.0, rcond_exact;
+
+          create_random_complex_matrix(A, r);
+
+          for (i = 0; i < N; ++i)
+            {
+              /* diagonal away from zero, with a few small elements */
+              gsl_matrix_complex_set(A, i, i, gsl_complex_polar((i % 4 == 3) ? 1.0e-3 : 1.0 + i, 0.7 * i));
+
+              for (j = 0; j < N; ++j)
+                {
+                  if ((lower && j > i) || (!lower && j < i))
+                    gsl_matrix_complex_set(A, i, j, GSL_COMPLEX_ZERO);
+                }
+            }
+
+          gsl_matrix_complex_memcpy(Ainv, A);
+          s += gsl_linalg_complex_tri_invert(Uplo, CblasNonUnit, Ainv);
+
+          for (j = 0; j < N; ++j)
+            {
+              double sum = 0.0, sumi = 0.0;
+
+              for (i = 0; i < N; ++i)
+                {
+                  sum += gsl_complex_abs(gsl_matrix_complex_get(A, i, j));
+                  sumi += gsl_complex_abs(gsl_matrix_complex_get(Ainv, i, j));
+                }
+
+              norm = GSL_MAX(norm, sum);
+              norminv = GSL_MAX(norminv, sumi);
+            }
+
+          rcond_exact = 1.0 / (norm * norminv);
+
+          s += gsl_linalg_complex_tri_rcond(Uplo, A, &rcond, work);
+          gsl_test(!(rcond > rcond_exact / 3.0 && rcond < rcond_exact * 3.0), "complex tri_rcond N=%lu %s: %g, exact %g",
+                   (unsigned long) N, lower ? "lower" : "upper", rcond, rcond_exact);
+
+          /* singular */
+          gsl_matrix_complex_set(A, N / 2, N / 2, GSL_COMPLEX_ZERO);
+          s += gsl_linalg_complex_tri_rcond(Uplo, A, &rcond, work);
+          gsl_test_abs(rcond, 0.0, 0.0, "complex tri_rcond N=%lu %s singular", (unsigned long) N, lower ? "lower" : "upper");
+
+          gsl_matrix_complex_free(A);
+          gsl_matrix_complex_free(Ainv);
+          gsl_vector_free(work);
+        }
+    }
+
+  return s;
+}

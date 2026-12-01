@@ -501,6 +501,12 @@ int gsl_linalg_QR_UD_QTvec(const gsl_matrix * Y, const gsl_matrix * T, gsl_vecto
 
 /* triangle on top of rectangle QR decomposition */
 
+int gsl_linalg_complex_QR_UR_decomp (gsl_matrix_complex * S, gsl_matrix_complex * A, gsl_matrix_complex * T);
+
+int gsl_linalg_complex_QR_UZ_decomp (gsl_matrix_complex * S, gsl_matrix_complex * A, gsl_matrix_complex * T);
+
+int gsl_linalg_complex_QR_UU_decomp (gsl_matrix_complex * U, gsl_matrix_complex * S, gsl_matrix_complex * T);
+
 int gsl_linalg_QR_UR_decomp (gsl_matrix * S, gsl_matrix * A, gsl_matrix * T);
 
 int gsl_linalg_QR_UR_lssolve (const gsl_matrix * R, const gsl_matrix * Y, const gsl_matrix * T,
@@ -1039,6 +1045,7 @@ int gsl_linalg_balance_columns (gsl_matrix * A, gsl_vector * D);
 /* condition estimation */
 
 int gsl_linalg_tri_rcond(CBLAS_UPLO_t Uplo, const gsl_matrix * A, double * rcond, gsl_vector * work);
+int gsl_linalg_complex_tri_rcond(CBLAS_UPLO_t Uplo, const gsl_matrix_complex * A, double * rcond, gsl_vector * work);
 #ifndef GSL_DISABLE_DEPRECATED
 /* deprecated: use gsl_linalg_tri_rcond() */
 int gsl_linalg_tri_upper_rcond(const gsl_matrix * A, double * rcond, gsl_vector * work);

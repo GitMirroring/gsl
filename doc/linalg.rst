@@ -555,8 +555,9 @@ with
 and :math:`Y` is dense and of the same dimensions as :math:`A`.
 
 .. function:: int gsl_linalg_QR_UR_decomp (gsl_matrix * U, gsl_matrix * A, gsl_matrix * T)
+              int gsl_linalg_complex_QR_UR_decomp (gsl_matrix_complex * U, gsl_matrix_complex * A, gsl_matrix_complex * T)
 
-   This function computes the :math:`QR` decomposition of the matrix :math:`(U ; A)`, where
+   These functions compute the :math:`QR` decomposition of the matrix :math:`(U ; A)`, where
    :math:`U` is :math:`N`-by-:math:`N` upper triangular and :math:`A` is :math:`M`-by-:math:`N`
    dense. On output, :math:`U` is replaced by the :math:`R` factor, and :math:`A` is replaced
    by :math:`Y`.  The :math:`N`-by-:math:`N` upper triangular block reflector is
@@ -650,8 +651,9 @@ with
 and :math:`Y` is :math:`N`-by-:math:`N` upper triangular.
 
 .. function:: int gsl_linalg_QR_UU_decomp (gsl_matrix * U1, gsl_matrix * U2, gsl_matrix * T)
+              int gsl_linalg_complex_QR_UU_decomp (gsl_matrix_complex * U1, gsl_matrix_complex * U2, gsl_matrix_complex * T)
 
-   This function computes the :math:`QR` decomposition of the matrix :math:`(U_1 ; U_2)`, where
+   These functions compute the :math:`QR` decomposition of the matrix :math:`(U_1 ; U_2)`, where
    :math:`U_1,U_2` are :math:`N`-by-:math:`N` upper triangular. On output, :data:`U1`
    is replaced by the :math:`R` factor, and :data:`U2` is replaced by :math:`Y`. The
    :math:`N`-by-:math:`N` upper triangular block reflector is stored in :data:`T` on output.
@@ -758,8 +760,9 @@ with
 and :math:`Y` is upper trapezoidal and of the same dimensions as :math:`A`.
 
 .. function:: int gsl_linalg_QR_UZ_decomp (gsl_matrix * U, gsl_matrix * A, gsl_matrix * T)
+              int gsl_linalg_complex_QR_UZ_decomp (gsl_matrix_complex * U, gsl_matrix_complex * A, gsl_matrix_complex * T)
 
-   This function computes the :math:`QR` decomposition of the matrix :math:`(U ; A)`, where
+   These functions compute the :math:`QR` decomposition of the matrix :math:`(U ; A)`, where
    :math:`U` is :math:`N`-by-:math:`N` upper triangular and :math:`A` is :math:`M`-by-:math:`N`
    upper trapezoidal. On output, :math:`U` is replaced by the :math:`R` factor, and :math:`A`
    is replaced by :math:`Y`. The :math:`N`-by-:math:`N` upper triangular block reflector is
@@ -2696,6 +2699,14 @@ Triangular Systems
    :math:`1 / \left( \left|\left| A \right|\right|_1 \left|\left| A^{-1} \right|\right|_1 \right)`
    is stored in :data:`rcond` on output. Additional workspace of size :math:`3N` is required
    in :data:`work`.
+
+.. function:: int gsl_linalg_complex_tri_rcond (CBLAS_UPLO_t Uplo, const gsl_matrix_complex * A, double * rcond, gsl_vector * work)
+
+   This function estimates the reciprocal condition number of the complex
+   triangular matrix :data:`A`, in the same way as
+   :func:`gsl_linalg_tri_rcond`. The real workspace :data:`work` has
+   length :math:`6 N` and must have unit stride. The estimate is 0 if the
+   matrix has a zero on its diagonal.
 
 .. index::
    single: banded matrices

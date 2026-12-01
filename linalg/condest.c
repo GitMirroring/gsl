@@ -21,6 +21,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <gsl/gsl_math.h>
+#include <gsl/gsl_complex.h>
+#include <gsl/gsl_complex_math.h>
 #include <gsl/gsl_vector.h>
 #include <gsl/gsl_matrix.h>
 #include <gsl/gsl_blas.h>
@@ -42,10 +44,102 @@ static int condest_same_sign(const gsl_vector * x, const gsl_vector * y);
 static int condest_invtriu(CBLAS_TRANSPOSE_t TransA, gsl_vector * x, void * params);
 static int condest_invtril(CBLAS_TRANSPOSE_t TransA, gsl_vector * x, void * params);
 
+/* triangular matrix of gsl_linalg_complex_tri_rcond() */
+typedef struct
+{
+  CBLAS_UPLO_t Uplo;
+  const gsl_matrix_complex * A;
+} condest_complex_params;
+
+static int condest_complex_invtri(CBLAS_TRANSPOSE_t TransA, gsl_vector * x, void * params);
+
 int
 gsl_linalg_tri_rcond(CBLAS_UPLO_t Uplo, const gsl_matrix * A, double * rcond, gsl_vector * work)
 {
   return condest_tri_rcond(Uplo, A, rcond, work);
+}
+
+/*
+gsl_linalg_complex_tri_rcond()
+  Estimate the reciprocal condition number of a complex triangular matrix
+
+Inputs: Uplo  - CblasUpper or CblasLower
+        A     - N-by-N triangular matrix
+        rcond - (output) estimate of the reciprocal condition number
+                1 / (||A|| ||A^{-1}||); 0 if A is singular
+        work  - workspace, length 6*N (real), of unit stride
+
+Return: success/error
+
+Notes:
+1) The norm of A^{-1} is estimated with gsl_linalg_invnorm1() for the real
+2N-by-2N matrix [ Re A, -Im A ; Im A, Re A ], which acts on the real and
+imaginary parts of a vector as A acts on the vector, and whose transpose
+corresponds to A^H. Its 1-norm lies between 1/sqrt(2) and sqrt(2) times
+the 1-norm of the complex matrix, so the estimate is of the same quality
+as that of gsl_linalg_tri_rcond(): the order of magnitude of the
+reciprocal condition number
+*/
+
+int
+gsl_linalg_complex_tri_rcond(CBLAS_UPLO_t Uplo, const gsl_matrix_complex * A, double * rcond, gsl_vector * work)
+{
+  const size_t M = A->size1;
+  const size_t N = A->size2;
+
+  if (M != N)
+    {
+      GSL_ERROR ("matrix must be square", GSL_ENOTSQR);
+    }
+  else if (work->size != 6 * N)
+    {
+      GSL_ERROR ("work vector must have length 6*N", GSL_EBADLEN);
+    }
+  else if (work->stride != 1)
+    {
+      GSL_ERROR ("work vector must have unit stride", GSL_EINVAL);
+    }
+  else
+    {
+      condest_complex_params params;
+      double Anorm = 0.0;   /* ||A||_1 */
+      double Ainvnorm;      /* estimate of ||A^{-1}||_1 */
+      int status;
+      size_t i, j;
+
+      *rcond = 0.0;
+
+      for (j = 0; j < N; ++j)
+        {
+          const size_t i0 = (Uplo == CblasUpper) ? 0 : j;
+          const size_t i1 = (Uplo == CblasUpper) ? j + 1 : N;
+          double sum = 0.0;
+
+          for (i = i0; i < i1; ++i)
+            sum += gsl_complex_abs(gsl_matrix_complex_get(A, i, j));
+
+          Anorm = GSL_MAX(Anorm, sum);
+
+          /* a zero on the diagonal: singular */
+          if (GSL_REAL(gsl_matrix_complex_get(A, j, j)) == 0.0 && GSL_IMAG(gsl_matrix_complex_get(A, j, j)) == 0.0)
+            return GSL_SUCCESS;
+        }
+
+      if (Anorm == 0.0)
+        return GSL_SUCCESS;
+
+      params.Uplo = Uplo;
+      params.A = A;
+
+      status = gsl_linalg_invnorm1(2 * N, condest_complex_invtri, (void *) &params, &Ainvnorm, work);
+      if (status)
+        return status;
+
+      if (Ainvnorm != 0.0)
+        *rcond = (1.0 / Anorm) / Ainvnorm;
+
+      return GSL_SUCCESS;
+    }
 }
 
 /*
@@ -266,6 +360,21 @@ condest_invtril(CBLAS_TRANSPOSE_t TransA, gsl_vector * x, void * params)
 {
   gsl_matrix * A = (gsl_matrix *) params;
   return gsl_blas_dtrsv(CblasLower, TransA, CblasNonUnit, A, x);
+}
+
+/*
+x := A^{-1} x (TransA = CblasNoTrans) or A^{-H} x (CblasTrans) for a complex
+triangular matrix A, x holding the real and imaginary parts of a complex
+vector alternately (unit stride)
+*/
+static int
+condest_complex_invtri(CBLAS_TRANSPOSE_t TransA, gsl_vector * x, void * params)
+{
+  const condest_complex_params * p = (const condest_complex_params *) params;
+  gsl_vector_complex_view z = gsl_vector_complex_view_array(x->data, x->size / 2);
+
+  return gsl_blas_ztrsv(p->Uplo, (TransA == CblasNoTrans) ? CblasNoTrans : CblasConjTrans, CblasNonUnit,
+                        p->A, &z.vector);
 }
 
 #ifndef GSL_DISABLE_DEPRECATED
