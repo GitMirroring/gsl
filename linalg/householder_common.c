@@ -18,26 +18,23 @@
  */
 
 /*
- * Householder routines shared by several files of the linalg module;
- * this file is included by them
+ * Real Householder routines shared by several files of the linalg module;
+ * this file is included by them (householdercomplex_common.c has the
+ * complex ones)
  */
 
 #include <math.h>
 #include <gsl/gsl_math.h>
-#include <gsl/gsl_complex.h>
-#include <gsl/gsl_complex_math.h>
 #include <gsl/gsl_vector.h>
 #include <gsl/gsl_blas.h>
 
 /*
-householder_complex_transform()
-  Compute a complex Householder reflector H = I - tau v v^H, v = [ 1 ; u ],
-such that
+householder_transform()
+  Compute a Householder reflector H = I - tau v v^T, v = [ 1 ; u ], such
+that
 
-H^H [ alpha ] = [ beta ]
-    [   x   ]   [   0  ]
-
-with beta real
+H [ alpha ] = [ beta ]
+  [   x   ]   [   0  ]
 
 Inputs: alpha - on input, first element alpha; on output, beta
         x     - on input, the other elements x (may be NULL for a vector of
@@ -45,35 +42,31 @@ Inputs: alpha - on input, first element alpha; on output, beta
 Return: tau
 
 Notes:
-1) tau = 0 (H = I) when x = 0 and alpha is real; otherwise
-beta = -sign(Re alpha) || [ alpha ; x ] ||, tau = (beta - alpha) / beta and
-u = x / (alpha - beta), with 1 <= Re(tau) <= 2 and |tau - 1| <= 1 (the
-convention of LAPACK ZLARFG)
+1) tau = 0 (H = I) when x = 0; otherwise beta = -sign(alpha) ||[alpha ; x]||,
+tau = (beta - alpha) / beta and u = x / (alpha - beta), with 1 <= tau <= 2
 
 2) If |beta| is below DBL_MIN / DBL_EPSILON, alpha and x are scaled up by
 powers of 2 (at most 20 times) until it is not, and beta is scaled back
 at the end, so that u is accurate and 1/(alpha - beta) does not overflow
-for tiny (subnormal) data
+for tiny (subnormal) data (as LAPACK DLARFG)
 */
 
-static gsl_complex
-householder_complex_transform (gsl_complex * alpha, gsl_vector_complex * x)
+static double
+householder_transform (double * alpha, gsl_vector * x)
 {
   const double safmin = GSL_DBL_MIN / GSL_DBL_EPSILON;
   const double rsafmn = 1.0 / safmin;
-  double ar = GSL_REAL (*alpha);
-  double ai = GSL_IMAG (*alpha);
-  double xnorm = (x != NULL) ? gsl_blas_dznrm2 (x) : 0.0;
-  double beta;
-  gsl_complex tau, s;
+  double a = *alpha;
+  double xnorm = (x != NULL) ? gsl_blas_dnrm2 (x) : 0.0;
+  double beta, tau;
   int knt = 0;
 
-  if (xnorm == 0.0 && ai == 0.0)
+  if (xnorm == 0.0)
     {
-      return GSL_COMPLEX_ZERO; /* H = I */
+      return 0.0; /* H = I */
     }
 
-  beta = -((ar >= 0.0) ? 1.0 : -1.0) * gsl_hypot3 (ar, ai, xnorm);
+  beta = -((a >= 0.0) ? 1.0 : -1.0) * gsl_hypot (a, xnorm);
 
   if (fabs (beta) < safmin)
     {
@@ -81,34 +74,26 @@ householder_complex_transform (gsl_complex * alpha, gsl_vector_complex * x)
       do
         {
           ++knt;
-
-          if (x != NULL)
-            gsl_blas_zdscal (rsafmn, x);
-
+          gsl_blas_dscal (rsafmn, x);
           beta *= rsafmn;
-          ar *= rsafmn;
-          ai *= rsafmn;
+          a *= rsafmn;
         }
       while (fabs (beta) < safmin && knt < 20);
 
-      xnorm = (x != NULL) ? gsl_blas_dznrm2 (x) : 0.0;
-      beta = -((ar >= 0.0) ? 1.0 : -1.0) * gsl_hypot3 (ar, ai, xnorm);
+      xnorm = gsl_blas_dnrm2 (x);
+      beta = -((a >= 0.0) ? 1.0 : -1.0) * gsl_hypot (a, xnorm);
     }
 
-  GSL_SET_COMPLEX (&tau, (beta - ar) / beta, -ai / beta);
+  tau = (beta - a) / beta;
 
   /* u = x / (alpha - beta); |alpha - beta| >= |beta| >= safmin */
-  if (x != NULL)
-    {
-      GSL_SET_COMPLEX (&s, ar - beta, ai);
-      gsl_blas_zscal (gsl_complex_inverse (s), x);
-    }
+  gsl_blas_dscal (1.0 / (a - beta), x);
 
   /* undo the scaling of beta */
   while (knt-- > 0)
     beta *= safmin;
 
-  GSL_SET_COMPLEX (alpha, beta, 0.0);
+  *alpha = beta;
 
   return tau;
 }

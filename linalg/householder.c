@@ -26,6 +26,8 @@
 
 #include <gsl/gsl_linalg.h>
 
+#include "householder_common.c"
+
 /*
 gsl_linalg_householder_transform()
   Compute a householder transformation (tau,v) of a vector
@@ -52,46 +54,17 @@ gsl_linalg_householder_transform (gsl_vector * v)
   /* replace v[0:n-1] with a householder vector (v[0:n-1]) and
      coefficient tau that annihilate v[1:n-1] */
 
-  const size_t n = v->size ;
+  const size_t n = v->size;
+  double * alpha = gsl_vector_ptr (v, 0);
 
   if (n == 1)
     {
-      return 0.0; /* tau = 0 */
+      return householder_transform (alpha, NULL);
     }
   else
-    { 
-      double alpha, beta, tau ;
-      
-      gsl_vector_view x = gsl_vector_subvector (v, 1, n - 1) ; 
-      
-      double xnorm = gsl_blas_dnrm2 (&x.vector);
-      
-      if (xnorm == 0) 
-        {
-          return 0.0; /* tau = 0 */
-        }
-      
-      alpha = gsl_vector_get (v, 0) ;
-      beta = - GSL_SIGN(alpha) * hypot(alpha, xnorm);
-      tau = (beta - alpha) / beta ;
-      
-      {
-        double s = (alpha - beta);
-        
-        if (fabs(s) > GSL_DBL_MIN) 
-          {
-            gsl_blas_dscal (1.0 / s, &x.vector);
-            gsl_vector_set (v, 0, beta) ;
-          }
-        else
-          {
-            gsl_blas_dscal (GSL_DBL_EPSILON / s, &x.vector);
-            gsl_blas_dscal (1.0 / GSL_DBL_EPSILON, &x.vector);
-            gsl_vector_set (v, 0, beta) ;
-          }
-      }
-      
-      return tau;
+    {
+      gsl_vector_view x = gsl_vector_subvector (v, 1, n - 1);
+      return householder_transform (alpha, &x.vector);
     }
 }
 

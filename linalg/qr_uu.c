@@ -21,6 +21,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <gsl/gsl_linalg.h>
+
+#include "householder_common.c"
 #include <gsl/gsl_math.h>
 #include <gsl/gsl_vector.h>
 #include <gsl/gsl_matrix.h>
@@ -32,7 +34,6 @@
  * additional modifications courtesy of Julien Langou.
  */
 
-static double qrtt_householder_transform (double *v0, double *v1);
 static void qr_uu_QTvec_panel (const gsl_matrix * Yd, const gsl_matrix * Yt, const gsl_matrix * T,
                                gsl_vector * b1, gsl_vector * b2d, gsl_vector * b2t, gsl_vector * work);
 
@@ -40,20 +41,20 @@ static void qr_uu_QTvec_panel (const gsl_matrix * Yd, const gsl_matrix * Yt, con
 gsl_linalg_QR_UU_decomp()
   Compute the QR decomposition of the "triangle on top of triangle" matrix
 
-  [ U ] = Q [ R ]
-  [ S ]     [ 0 ]
+  [ U1 ] = Q [ R ]
+  [ U2 ]     [ 0 ]
 
-where U,S are N-by-N upper triangular
+where U1,U2 are N-by-N upper triangular
 
-Inputs: U   - on input, upper triangular N-by-N matrix
+Inputs: U1  - on input, upper triangular N-by-N matrix
               on output, R factor in upper triangle
-        S   - on input, upper triangular N-by-N matrix
+        U2  - on input, upper triangular N-by-N matrix
               on output, upper triangular Householder matrix V
         T   - (output) block reflector matrix, nb-by-N with 1 <= nb <= N
 
 Notes:
 1) Based on the Elmroth/Gustavson algorithm, taking into account the
-sparse structure of the U,S matrices
+sparse structure of the U1,U2 matrices
 
 2) With nb = N, T is the N-by-N upper triangular factor of the block
 reflector of all N columns; with nb < N the factorization is blocked, as
@@ -65,7 +66,7 @@ described for gsl_linalg_QR_UR_decomp() (see gsl_linalg_QR_UZ_decomp())
 V = [ I  ] N
     [ V~ ] M
 
-with V~ upper triangular: The matrix V~ is stored in S on output;
+with V~ upper triangular: The matrix V~ is stored in U2 on output;
 the identity is not stored
 
 4) The orthogonal matrix is
@@ -74,21 +75,21 @@ Q = I - V T V^T
 */
 
 int
-gsl_linalg_QR_UU_decomp (gsl_matrix * U, gsl_matrix * S, gsl_matrix * T)
+gsl_linalg_QR_UU_decomp (gsl_matrix * U1, gsl_matrix * U2, gsl_matrix * T)
 {
-  const size_t N = U->size1;
+  const size_t N = U1->size1;
 
-  if (N != U->size2)
+  if (N != U1->size2)
     {
-      GSL_ERROR ("U matrix must be square", GSL_ENOTSQR);
+      GSL_ERROR ("U1 matrix must be square", GSL_ENOTSQR);
     }
-  else if (S->size1 != S->size2)
+  else if (U2->size1 != U2->size2)
     {
-      GSL_ERROR ("S matrix must be square", GSL_ENOTSQR);
+      GSL_ERROR ("U2 matrix must be square", GSL_ENOTSQR);
     }
-  else if (N != S->size1)
+  else if (N != U2->size1)
     {
-      GSL_ERROR ("S and U must have same dimensions", GSL_EBADLEN);
+      GSL_ERROR ("U2 and U1 must have same dimensions", GSL_EBADLEN);
     }
   else if (T->size1 == 0 || T->size1 > N || T->size2 != N)
     {
@@ -97,15 +98,16 @@ gsl_linalg_QR_UU_decomp (gsl_matrix * U, gsl_matrix * S, gsl_matrix * T)
   else if (T->size1 < N)
     {
       /* blocked: the triangle on top of trapezoidal code with M = N */
-      return gsl_linalg_QR_UZ_decomp(U, S, T);
+      return gsl_linalg_QR_UZ_decomp(U1, U2, T);
     }
   else if (N == 1)
     {
       /* base case, compute Householder transform for single column matrix */
       double * T00 = gsl_matrix_ptr(T, 0, 0);
-      double * U00 = gsl_matrix_ptr(U, 0, 0);
-      double * S00 = gsl_matrix_ptr(S, 0, 0);
-      *T00 = qrtt_householder_transform(U00, S00);
+      double * U00 = gsl_matrix_ptr(U1, 0, 0);
+      double * S00 = gsl_matrix_ptr(U2, 0, 0);
+      gsl_vector_view v = gsl_vector_view_array(S00, 1);
+      *T00 = householder_transform(U00, &v.vector);
       return GSL_SUCCESS;
     }
   else
@@ -123,12 +125,12 @@ gsl_linalg_QR_UU_decomp (gsl_matrix * U, gsl_matrix * S, gsl_matrix * T)
       const size_t N1 = N / 2;
       const size_t N2 = N - N1;
 
-      gsl_matrix_view U11 = gsl_matrix_submatrix(U, 0, 0, N1, N1);
-      gsl_matrix_view U12 = gsl_matrix_submatrix(U, 0, N1, N1, N2);
-      gsl_matrix_view U22 = gsl_matrix_submatrix(U, N1, N1, N2, N2);
+      gsl_matrix_view U11 = gsl_matrix_submatrix(U1, 0, 0, N1, N1);
+      gsl_matrix_view U12 = gsl_matrix_submatrix(U1, 0, N1, N1, N2);
+      gsl_matrix_view U22 = gsl_matrix_submatrix(U1, N1, N1, N2, N2);
 
-      gsl_matrix_view S11 = gsl_matrix_submatrix(S, 0, 0, N1, N1);
-      gsl_matrix_view S12 = gsl_matrix_submatrix(S, 0, N1, N1, N2);
+      gsl_matrix_view S11 = gsl_matrix_submatrix(U2, 0, 0, N1, N1);
+      gsl_matrix_view S12 = gsl_matrix_submatrix(U2, 0, N1, N1, N2);
 
       gsl_matrix_view T11 = gsl_matrix_submatrix(T, 0, 0, N1, N1);
       gsl_matrix_view T12 = gsl_matrix_submatrix(T, 0, N1, N1, N2);
@@ -181,7 +183,7 @@ gsl_linalg_QR_UU_decomp (gsl_matrix * U, gsl_matrix * S, gsl_matrix * T)
        * N1 [ S12~ ]       [  0  ] N1
        * N2 [ S22  ]       [  0  ] N2
        */
-      m = gsl_matrix_submatrix(S, 0, N1, N, N2);
+      m = gsl_matrix_submatrix(U2, 0, N1, N, N2);
       status = gsl_linalg_QR_UZ_decomp(&U22.matrix, &m.matrix, &T22.matrix);
       if (status)
         return status;
@@ -441,64 +443,3 @@ qr_uu_QTvec_panel (const gsl_matrix * Yd, const gsl_matrix * Yt, const gsl_matri
   gsl_vector_sub(b2t, work);
 }
 
-/*
-qrtt_householder_transform()
-  This routine is an optimized version of
-gsl_linalg_householder_transform(), designed for the QR
-decomposition of M-by-N matrices of the form:
-
-B = [ U ]
-    [ S ]
-
-where U,S are N-by-N upper triangular.
-This routine computes a householder transformation (tau,v) of a 
-x so that P x = [ I - tau*v*v' ] x annihilates x(1:n-1). x will
-be a subcolumn of the matrix B, and so its structure will be:
-
-x = [ x0 ] <- 1 nonzero value for the diagonal element of U
-    [ y0 ] <- 1 nonzero value for the diagonal element of S
-
-Inputs: v0 - pointer to diagonal element of U
-             on input, v0 = x0;
-        v1 - on input, pointer to diagonal element of S
-             on output, householder vector v
-*/
-
-static double
-qrtt_householder_transform (double *v0, double *v1)
-{
-  /* replace v[0:M-1] with a householder vector (v[0:M-1]) and
-     coefficient tau that annihilate v[1:M-1] */
-
-  double alpha, beta, tau ;
-  
-  /* compute xnorm = || [ 0 ; v ] ||, ignoring zero part of vector */
-  double xnorm = fabs(*v1);
-
-  if (xnorm == 0) 
-    {
-      return 0.0; /* tau = 0 */
-    }
-
-  alpha = *v0;
-  beta = - GSL_SIGN(alpha) * hypot(alpha, xnorm) ;
-  tau = (beta - alpha) / beta ;
-  
-  {
-    double s = (alpha - beta);
-    
-    if (fabs(s) > GSL_DBL_MIN) 
-      {
-        *v1 /= s;
-        *v0 = beta;
-      }
-    else
-      {
-        *v1 *= GSL_DBL_EPSILON / s;
-        *v1 /= GSL_DBL_EPSILON;
-        *v0 = beta;
-      }
-  }
-  
-  return tau;
-}

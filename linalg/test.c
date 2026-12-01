@@ -3320,6 +3320,7 @@ main(void)
 
   gsl_test(test_QR_band_decomp(r),       "Banded QR Decomposition");
 
+  gsl_test(test_householder(r),          "Householder transform");
   gsl_test(test_QR_args(r),              "QR argument checks, singular tri_rcond");
   gsl_test(test_QR_UR_decomp(r),         "QR_UR Decomposition");
   gsl_test(test_QR_UZ_decomp(r),         "QR_UZ Decomposition");

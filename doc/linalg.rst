@@ -264,6 +264,9 @@ critical applications.
    :math:`n_b`), and :math:`Q = Q_1 Q_2 \cdots` with :math:`Q_j = I - V_j T_j V_j^{\dagger}`.
    This saves the work of forming the off-diagonal blocks of the full :math:`T`,
    and is usually faster for larger :math:`N`; :math:`n_b = 32` is a good choice.
+   In both forms the diagonal of each :math:`T_j` holds the Householder
+   scalars :math:`\tau_i`; the elements below it are not used, and may contain
+   other values on output.
    All the functions below which take :data:`T` accept either form, as do the
    other functions in this chapter whose factorizations use a block reflector
    (:func:`gsl_linalg_QR_UR_decomp` and the related functions).
@@ -949,7 +952,7 @@ This basic solution is not guaranteed to be the minimum norm solution unless
    columns of the lower triangular part of the matrix :data:`A` contain the
    Householder coefficients and vectors which encode the orthogonal matrix
    :data:`Q`.  The vector :data:`tau` must be of length :math:`k=\min(M,N)`. The
-   matrix :math:`Q` is related to these components by, :math:`Q = Q_k ... Q_2 Q_1`
+   matrix :math:`Q` is related to these components by, :math:`Q = Q_1 Q_2 ... Q_k`
    where :math:`Q_i = I - \tau_i v_i v_i^T` and :math:`v_i` is the
    Householder vector
    
@@ -1237,6 +1240,8 @@ of :data:`A` above the diagonal, and an upper triangular matrix :math:`T`:
    (:data:`LQ`, :data:`T`). The right hand side :data:`b` has length
    :math:`M`, the solution :data:`x` length :math:`N`, and the workspace
    :data:`work` length :math:`M`.
+   For a square system (:math:`M = N`) this is the solution of
+   :math:`A x = b`.
 
 .. function:: int gsl_linalg_LQ_unpack_r (const gsl_matrix * LQ, const gsl_matrix * T, gsl_matrix * Q, gsl_matrix * L)
               int gsl_linalg_complex_LQ_unpack_r (const gsl_matrix_complex * LQ, const gsl_matrix_complex * T, gsl_matrix_complex * Q, gsl_matrix_complex * L)
@@ -1460,7 +1465,9 @@ values of :math:`\lambda` using QR factorizations of the left hand side matrix.
    contain the Householder scalars corresponding to the matrices :math:`Q` and :math:`Z` respectively and must be
    of length :math:`k = \min(M,N)`. The vector :data:`work` is additional workspace of length :math:`N`.
    The decomposition uses :func:`gsl_linalg_QRPT_decomp` followed by a blocked :math:`RZ`
-   decomposition of :math:`( R_{11} \; R_{12} )`, both with Level 3 BLAS.
+   decomposition of :math:`( R_{11} \; R_{12} )`, both with Level 3 BLAS, for which
+   small workspaces (:math:`O(n_b (M+N))` elements, :math:`n_b = 32`) are allocated
+   internally; :macro:`GSL_ENOMEM` is returned if this fails.
 
 .. function:: int gsl_linalg_COD_lssolve (const gsl_matrix * QRZT, const gsl_vector * tau_Q, const gsl_vector * tau_Z, const gsl_permutation * p, const size_t rank, const gsl_vector * b, gsl_vector * x, gsl_vector * residual)
 
@@ -1490,6 +1497,8 @@ values of :math:`\lambda` using QR factorizations of the left hand side matrix.
    (:data:`QRZT`, :data:`tau_Q`, :data:`tau_Z`, :data:`rank`) into the matrices
    :data:`Q`, :data:`R`, and :data:`Z`, where :data:`Q` is :math:`M`-by-:math:`M`,
    :data:`R` is :math:`M`-by-:math:`N`, and :data:`Z` is :math:`N`-by-:math:`N`.
+   :math:`Q` and :math:`Z` are formed with Level 3 BLAS, using small workspaces which
+   are allocated internally.
 
 .. function:: int gsl_linalg_COD_matZ (const gsl_matrix * QRZT, const gsl_vector * tau_Z, const size_t rank, gsl_matrix * A, gsl_vector * work)
 
@@ -1497,7 +1506,8 @@ values of :math:`\lambda` using QR factorizations of the left hand side matrix.
    :math:`A' = A Z` using the encoded :math:`QRZT` decomposition
    (:data:`QRZT`, :data:`tau_Z`, :data:`rank`). :data:`A` must have :math:`N` columns but may
    have any number of rows. The vector :data:`work` of length :math:`M` (the number of rows of :data:`A`)
-   is no longer used, and is kept for compatibility; the reflectors are applied in blocks with Level 3 BLAS.
+   is no longer used, and is kept for compatibility; the reflectors are applied in blocks with Level 3 BLAS,
+   with a workspace of :math:`(M+32) \times 32` elements which is allocated internally.
 
 .. index:: SVD, singular value decomposition
 
@@ -1636,8 +1646,10 @@ solution of an underdetermined system.
    :math:`R = U_R S V^T`, all with Level 3 BLAS for :math:`N \ge 48`.
    It requires the vector :data:`work` of length :data:`N` and the
    :math:`N`-by-:math:`N` matrix :data:`X` as additional working space.
-   :func:`gsl_linalg_SV_decomp` uses the same method for :math:`M \ge 1.3 N`
-   (and :math:`N \ge 48`), with an internally allocated matrix :data:`X`.
+   For :math:`N \ge 48`, a workspace of :math:`32 \times 6 N` elements is allocated
+   internally. :func:`gsl_linalg_SV_decomp` uses the same method for
+   :math:`M \ge 1.3 N` (and :math:`N \ge 48`), with an internally allocated
+   matrix :data:`X`.
 
 .. index:: Jacobi orthogonalization
 

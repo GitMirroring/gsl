@@ -483,7 +483,8 @@ gsl_linalg_QR_unpack_r(const gsl_matrix * QR, const gsl_matrix * T, gsl_matrix *
 
       unpack_Q1(&Q1.matrix);
 
-      /* copy R */
+      /* copy R, with zeros below the diagonal */
+      gsl_matrix_set_zero(R);
       gsl_matrix_tricpy(CblasUpper, CblasNonUnit, R, &RV.matrix);
 
       return GSL_SUCCESS;

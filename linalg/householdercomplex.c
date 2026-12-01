@@ -45,7 +45,7 @@
 
 #include <gsl/gsl_linalg.h>
 
-#include "householder_common.c"
+#include "householdercomplex_common.c"
 
 gsl_complex
 gsl_linalg_complex_householder_transform (gsl_vector_complex * v)

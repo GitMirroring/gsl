@@ -1722,6 +1722,29 @@ test_QR_args(gsl_rng * r)
 
   gsl_set_error_handler(old);
 
+  /* gsl_linalg_QR_unpack_r() sets the elements of R below the diagonal to zero */
+  {
+    gsl_matrix * QR = gsl_matrix_alloc(M, N);
+    gsl_matrix * T = gsl_matrix_alloc(2, N);
+    gsl_matrix * Q = gsl_matrix_alloc(M, M);
+    gsl_matrix * R = gsl_matrix_alloc(N, N);
+    size_t j;
+
+    gsl_matrix_memcpy(QR, A);
+    s += gsl_linalg_QR_decomp_r(QR, T);
+    gsl_matrix_set_all(R, 7.0);
+    s += gsl_linalg_QR_unpack_r(QR, T, Q, R);
+
+    for (i = 0; i < N; ++i)
+      for (j = 0; j < i; ++j)
+        gsl_test(gsl_matrix_get(R, i, j) != 0.0, "QR_unpack_r R(%lu,%lu) = 0", (unsigned long) i, (unsigned long) j);
+
+    gsl_matrix_free(QR);
+    gsl_matrix_free(T);
+    gsl_matrix_free(Q);
+    gsl_matrix_free(R);
+  }
+
   /* singular triangle: zero on the diagonal, not in the first position */
   for (i = 0; i < N; ++i)
     {
@@ -1748,6 +1771,64 @@ test_QR_args(gsl_rng * r)
   gsl_vector_free(x);
   gsl_vector_free(w);
   gsl_vector_free(wr);
+
+  return s;
+}
+
+/*
+ * gsl_linalg_householder_transform(): H x = beta e_1 with |beta| = ||x||,
+ * 1 <= tau <= 2 (tau = 0 for a multiple of e_1), also for tiny (subnormal)
+ * and huge vectors (the accuracy allowed by the data, no overflow)
+ */
+static int
+test_householder(gsl_rng * r)
+{
+  int s = 0;
+  const double scales[] = { 1.0, 1.0e-310, 1.0e-200, 1.0e300 };
+  size_t n, k, i;
+
+  for (n = 1; n <= 12; ++n)
+    {
+      for (k = 0; k < sizeof(scales) / sizeof(scales[0]); ++k)
+        {
+          const double sc = scales[k];
+          const double tol = (sc < GSL_DBL_MIN) ? 1.0e-11 : 1.0e2 * n * GSL_DBL_EPSILON;
+          gsl_vector * x = gsl_vector_alloc(n);
+          gsl_vector * v = gsl_vector_alloc(n);
+          double tau, beta, xnorm;
+          char desc[64];
+
+          sprintf(desc, "householder_transform n=%lu scale=%g", (unsigned long) n, sc);
+
+          for (i = 0; i < n; ++i)
+            gsl_vector_set(x, i, sc * (2.0 * gsl_rng_uniform(r) - 1.0));
+
+          xnorm = gsl_blas_dnrm2(x);
+          gsl_vector_memcpy(v, x);
+          tau = gsl_linalg_householder_transform(v);
+          beta = gsl_vector_get(v, 0);
+
+          gsl_test(!gsl_finite(tau), "%s: tau finite", desc);
+          gsl_test(n > 1 && !(tau >= 1.0 && tau <= 2.0), "%s: 1 <= tau = %g <= 2", desc, tau);
+          gsl_test_abs(fabs(beta) / sc, xnorm / sc, tol * xnorm / sc, "%s: |beta|", desc);
+
+          /* H x = beta e_1 */
+          s += gsl_linalg_householder_hv(tau, v, x);
+
+          for (i = 0; i < n; ++i)
+            gsl_test_abs((gsl_vector_get(x, i) - ((i == 0) ? beta : 0.0)) / xnorm, 0.0, tol,
+                         "%s: (H x)(%lu)", desc, (unsigned long) i);
+
+          /* multiple of e_1: H = I */
+          gsl_vector_set_zero(v);
+          gsl_vector_set(v, 0, -3.0 * sc);
+          tau = gsl_linalg_householder_transform(v);
+          gsl_test(tau != 0.0 || gsl_vector_get(v, 0) != -3.0 * sc, "%s: tau = 0 for a multiple of e_1", desc);
+
+          gsl_vector_free(x);
+          gsl_vector_free(v);
+        }
+    }
 
   return s;
 }

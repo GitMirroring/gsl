@@ -55,7 +55,7 @@ static size_t qrpt_panel (gsl_matrix * A, const size_t j0, const size_t b, gsl_p
  *
  * The full matrix for Q can be obtained as the product
  *
- *       Q = Q_k .. Q_2 Q_1
+ *       Q = Q_1 Q_2 .. Q_k
  *
  * where k = MIN(M,N) and
  *

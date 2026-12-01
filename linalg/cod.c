@@ -27,6 +27,8 @@
 #include <gsl/gsl_blas.h>
 #include <gsl/gsl_linalg.h>
 
+#include "householder_common.c"
+
 /*
  * This module contains routines for factoring an M-by-N matrix A as:
  *
@@ -53,7 +55,6 @@ static int cod_RZ(gsl_matrix * A, gsl_vector * tau, gsl_matrix * work);
 static void cod_RZ_T(const gsl_matrix * V, const gsl_vector * tau, gsl_matrix * T);
 static void cod_RZ_apply(const size_t i0, const gsl_matrix * V, const gsl_matrix * T, gsl_matrix * C,
                          gsl_matrix * W);
-static double cod_householder_transform(double *alpha, gsl_vector * v);
 static int cod_householder_mh(const double tau, const gsl_vector * v,
                               gsl_matrix * A, gsl_vector * work);
 static int cod_householder_hv(const double tau, const gsl_vector * v, gsl_vector * w);
@@ -587,7 +588,7 @@ cod_RZ(gsl_matrix * A, gsl_vector * tau, gsl_matrix * work)
               double tauk;
 
               /* compute Householder reflection to zero [ A(k,k) A(k,M+1:N) ] */
-              tauk = cod_householder_transform(alpha, &z.vector);
+              tauk = householder_transform(alpha, &z.vector);
               gsl_vector_set(tau, k, tauk);
 
               if ((tauk != 0) && (k > i0))
@@ -700,39 +701,6 @@ cod_RZ_apply(const size_t i0, const gsl_matrix * V, const gsl_matrix * T, gsl_ma
   /* C1 -= W, C2 -= W V */
   gsl_matrix_sub(&C1.matrix, W);
   gsl_blas_dgemm(CblasNoTrans, CblasNoTrans, -1.0, W, V, 1.0, &C2.matrix);
-}
-
-static double
-cod_householder_transform(double *alpha, gsl_vector * v)
-{
-  double beta, tau;
-  double xnorm = gsl_blas_dnrm2(v);
-
-  if (xnorm == 0)
-    {
-      return 0.0; /* tau = 0 */
-    }
-
-  beta = - (*alpha >= 0.0 ? +1.0 : -1.0) * gsl_hypot(*alpha, xnorm);
-  tau = (beta - *alpha) / beta;
-
-  {
-    double s = (*alpha - beta);
-    
-    if (fabs(s) > GSL_DBL_MIN) 
-      {
-        gsl_blas_dscal (1.0 / s, v);
-      }
-    else
-      {
-        gsl_blas_dscal (GSL_DBL_EPSILON / s, v);
-        gsl_blas_dscal (1.0 / GSL_DBL_EPSILON, v);
-      }
-
-    *alpha = beta;
-  }
-  
-  return tau;
 }
 
 /*
@@ -880,9 +848,9 @@ cod_trireg_solve()
   [ lambda*I ]     [ 0 ]
 
 where R is an N-by-N upper triangular matrix, lambda is a scalar parameter,
-and b is a vector of length N, with the QR decomposition of the
-triangle on top of a diagonal matrix (gsl_linalg_QR_UD_decomp(), Level 3
-BLAS)
+and b is a vector of length N, by eliminating the rows of lambda*I with
+Givens rotations (orthogonal, so as stable as a QR decomposition of the
+2N-by-N matrix), without allocating memory
 
 Inputs: R      - upper triangular matrix
         lambda - scalar parameter lambda > 0
@@ -890,6 +858,13 @@ Inputs: R      - upper triangular matrix
         S      - workspace, N-by-N
         x      - (output) least squares solution of the system
         work   - workspace of length N
+
+Notes:
+1) S := R; for each row j of lambda*I, w = lambda e_j is rotated into the
+rows j, j+1, ... of S, each rotation zeroing one more element of w, and
+the corresponding element beta of the right hand side [ b ; 0 ] is rotated
+with x. The rows of S and w are contiguous, so that each rotation is one
+BLAS drot of length N-k
 */
 
 static int
@@ -904,47 +879,54 @@ cod_trireg_solve (const gsl_matrix * R, const double lambda, const gsl_vector * 
     }
   else
     {
-      const size_t nb = GSL_MIN(COD_NB, N);
-      gsl_matrix * Y = gsl_matrix_alloc(N, N);
-      gsl_matrix * T = gsl_matrix_alloc(nb, N);
-      gsl_vector * v = gsl_vector_calloc(4 * N);
-      gsl_vector_view bb, xx, b1, x1;
-      int status;
+      size_t j, k;
 
-      if (Y == NULL || T == NULL || v == NULL)
-        {
-          if (Y)
-            gsl_matrix_free(Y);
-          if (T)
-            gsl_matrix_free(T);
-          if (v)
-            gsl_vector_free(v);
-          GSL_ERROR("failed to allocate workspace", GSL_ENOMEM);
-        }
-
-      bb = gsl_vector_subvector(v, 0, 2 * N);
-      xx = gsl_vector_subvector(v, 2 * N, 2 * N);
-      b1 = gsl_vector_subvector(v, 0, N);
-      x1 = gsl_vector_subvector(v, 2 * N, N);
-
-      /* [ R ; lambda I ] = Q [ S ; 0 ] */
       gsl_matrix_set_zero(S);
       gsl_matrix_tricpy(CblasUpper, CblasNonUnit, S, R);
-      gsl_vector_set_all(work, lambda);
-      status = gsl_linalg_QR_UD_decomp(S, work, Y, T);
+      gsl_vector_memcpy(x, b);
 
-      if (status == GSL_SUCCESS)
+      for (j = 0; j < N; ++j)
         {
-          /* x = S^{-1} (Q^T [ b ; 0 ])(0:N-1) */
-          gsl_vector_memcpy(&b1.vector, b);
-          status = gsl_linalg_QR_UD_lssolve(S, Y, T, &bb.vector, &xx.vector, work);
-          gsl_vector_memcpy(x, &x1.vector);
+          double beta = 0.0;  /* element of the right hand side of row w */
+
+          gsl_vector_set_zero(work);
+          gsl_vector_set(work, j, lambda);
+
+          for (k = j; k < N; ++k)
+            {
+              double * skk = gsl_matrix_ptr(S, k, k);
+              double wk = gsl_vector_get(work, k);
+              double a = *skk, bb = wk, c, sn;
+
+              if (wk == 0.0)
+                continue;
+
+              /* [ c sn ; -sn c ] [ S(k,k) ; w(k) ] = [ r ; 0 ] */
+              gsl_blas_drotg(&a, &bb, &c, &sn);
+
+              *skk = a;
+              gsl_vector_set(work, k, 0.0);
+
+              if (k + 1 < N)
+                {
+                  gsl_vector_view sk = gsl_matrix_subrow(S, k, k + 1, N - k - 1);
+                  gsl_vector_view wv = gsl_vector_subvector(work, k + 1, N - k - 1);
+
+                  gsl_blas_drot(&sk.vector, &wv.vector, c, sn);
+                }
+
+              {
+                const double xk = gsl_vector_get(x, k);
+
+                gsl_vector_set(x, k, c * xk + sn * beta);
+                beta = c * beta - sn * xk;
+              }
+            }
         }
 
-      gsl_matrix_free(Y);
-      gsl_matrix_free(T);
-      gsl_vector_free(v);
+      /* solve S x = rhs */
+      gsl_blas_dtrsv(CblasUpper, CblasNoTrans, CblasNonUnit, S, x);
 
-      return status;
+      return GSL_SUCCESS;
     }
 }

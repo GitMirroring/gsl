@@ -21,6 +21,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <gsl/gsl_linalg.h>
+
+#include "householder_common.c"
 #include <gsl/gsl_math.h>
 #include <gsl/gsl_vector.h>
 #include <gsl/gsl_matrix.h>
@@ -32,19 +34,18 @@
  * additional modifications courtesy of Julien Langou.
  */
 
-static double qrtz_householder_transform (double *v0, gsl_vector * v);
 static int qr_uz_blocked (gsl_matrix * S, gsl_matrix * A, gsl_matrix * T);
 
 /*
 gsl_linalg_QR_UZ_decomp()
   Compute the QR decomposition of the "triangle on top of trapezoidal" matrix
 
-  [ S ] = Q [ R ]
+  [ U ] = Q [ R ]
   [ A ]     [ 0 ]
 
-where S is N-by-N upper triangular and A is M-by-N upper trapezoidal
+where U is N-by-N upper triangular and A is M-by-N upper trapezoidal
 
-Inputs: S   - on input, upper triangular N-by-N matrix
+Inputs: U   - on input, upper triangular N-by-N matrix
               on output, R factor in upper triangle
         A   - on input, M-by-N upper trapezoidal matrix
               on output, upper trapezoidal of Householder matrix V
@@ -52,7 +53,7 @@ Inputs: S   - on input, upper triangular N-by-N matrix
 
 Notes:
 1) Based on the Elmroth/Gustavson algorithm, taking into account the
-sparse structure of the S,A matrices
+sparse structure of the U,A matrices
 
 2) With nb = N, T is the N-by-N upper triangular factor of the block
 reflector of all N columns; with nb < N the factorization is blocked, as
@@ -73,22 +74,22 @@ Q = I - V T V^T
 */
 
 int
-gsl_linalg_QR_UZ_decomp (gsl_matrix * S, gsl_matrix * A, gsl_matrix * T)
+gsl_linalg_QR_UZ_decomp (gsl_matrix * U, gsl_matrix * A, gsl_matrix * T)
 {
   const size_t M = A->size1;
-  const size_t N = S->size1;
+  const size_t N = U->size1;
 
   if (M < N)
     {
       GSL_ERROR ("M must be >= N", GSL_EBADLEN);
     }
-  else if (N != S->size2)
+  else if (N != U->size2)
     {
-      GSL_ERROR ("S matrix must be square", GSL_ENOTSQR);
+      GSL_ERROR ("U matrix must be square", GSL_ENOTSQR);
     }
   else if (N != A->size2)
     {
-      GSL_ERROR ("S and A must have same number of columns", GSL_EBADLEN);
+      GSL_ERROR ("U and A must have same number of columns", GSL_EBADLEN);
     }
   else if (T->size1 == 0 || T->size1 > N || T->size2 != N)
     {
@@ -96,20 +97,20 @@ gsl_linalg_QR_UZ_decomp (gsl_matrix * S, gsl_matrix * A, gsl_matrix * T)
     }
   else if (T->size1 < N)
     {
-      return qr_uz_blocked (S, A, T);
+      return qr_uz_blocked (U, A, T);
     }
   else if (M == N)
     {
       /* triangle on top of triangle */
-      return gsl_linalg_QR_UU_decomp(S, A, T);
+      return gsl_linalg_QR_UU_decomp(U, A, T);
     }
   else if (N == 1)
     {
       /* base case, compute Householder transform for single column matrix */
       double * T00 = gsl_matrix_ptr(T, 0, 0);
-      double * S00 = gsl_matrix_ptr(S, 0, 0);
+      double * S00 = gsl_matrix_ptr(U, 0, 0);
       gsl_vector_view v = gsl_matrix_column(A, 0);
-      *T00 = qrtz_householder_transform(S00, &v.vector);
+      *T00 = householder_transform(S00, &v.vector);
       return GSL_SUCCESS;
     }
   else
@@ -128,9 +129,9 @@ gsl_linalg_QR_UZ_decomp (gsl_matrix * S, gsl_matrix * A, gsl_matrix * T)
       const size_t N1 = N / 2;
       const size_t N2 = N - N1;
 
-      gsl_matrix_view S11 = gsl_matrix_submatrix(S, 0, 0, N1, N1);
-      gsl_matrix_view S12 = gsl_matrix_submatrix(S, 0, N1, N1, N2);
-      gsl_matrix_view S22 = gsl_matrix_submatrix(S, N1, N1, N2, N2);
+      gsl_matrix_view S11 = gsl_matrix_submatrix(U, 0, 0, N1, N1);
+      gsl_matrix_view S12 = gsl_matrix_submatrix(U, 0, N1, N1, N2);
+      gsl_matrix_view S22 = gsl_matrix_submatrix(U, N1, N1, N2, N2);
 
       gsl_matrix_view A1 = gsl_matrix_submatrix(A, 0, 0, M - N, N1);
       gsl_matrix_view A2 = gsl_matrix_submatrix(A, 0, N1, M - N, N2);
@@ -304,65 +305,3 @@ qr_uz_blocked (gsl_matrix * S, gsl_matrix * A, gsl_matrix * T)
   return GSL_SUCCESS;
 }
 
-/*
-qrtz_householder_transform()
-  This routine is an optimized version of
-gsl_linalg_householder_transform(), designed for the QR
-decomposition of M-by-N matrices of the form:
-
-B = [ S ]
-    [ A ]
-
-where S is N-by-N upper triangular, and A is M-by-N dense.
-This routine computes a householder transformation (tau,v) of a 
-x so that P x = [ I - tau*v*v' ] x annihilates x(1:n-1). x will
-be a subcolumn of the matrix B, and so its structure will be:
-
-x = [ x0 ] <- 1 nonzero value for the diagonal element of S
-    [ 0  ] <- N - j - 1 zeros, where j is column of matrix in [0,N-1]
-    [ x  ] <- M nonzero values for the dense part A
-
-Inputs: v0 - pointer to diagonal element of S
-             on input, v0 = x0;
-        v  - on input, x vector
-             on output, householder vector v
-*/
-
-static double
-qrtz_householder_transform (double *v0, gsl_vector * v)
-{
-  /* replace v[0:M-1] with a householder vector (v[0:M-1]) and
-     coefficient tau that annihilate v[1:M-1] */
-
-  double alpha, beta, tau ;
-  
-  /* compute xnorm = || [ 0 ; v ] ||, ignoring zero part of vector */
-  double xnorm = gsl_blas_dnrm2(v);
-
-  if (xnorm == 0) 
-    {
-      return 0.0; /* tau = 0 */
-    }
-
-  alpha = *v0;
-  beta = - GSL_SIGN(alpha) * hypot(alpha, xnorm) ;
-  tau = (beta - alpha) / beta ;
-  
-  {
-    double s = (alpha - beta);
-    
-    if (fabs(s) > GSL_DBL_MIN) 
-      {
-        gsl_blas_dscal (1.0 / s, v);
-        *v0 = beta;
-      }
-    else
-      {
-        gsl_blas_dscal (GSL_DBL_EPSILON / s, v);
-        gsl_blas_dscal (1.0 / GSL_DBL_EPSILON, v);
-        *v0 = beta;
-      }
-  }
-  
-  return tau;
-}

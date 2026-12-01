@@ -39,7 +39,7 @@
 #include <gsl/gsl_blas.h>
 #include <gsl/gsl_linalg.h>
 
-#include "householder_common.c"
+#include "householdercomplex_common.c"
 
 static int qr_ur_blocked (gsl_matrix_complex * S, gsl_matrix_complex * A, gsl_matrix_complex * T);
 static int qr_uz_blocked (gsl_matrix_complex * S, gsl_matrix_complex * A, gsl_matrix_complex * T);
@@ -50,12 +50,12 @@ static gsl_complex qruu_householder_transform (gsl_complex * v0, gsl_complex * v
 gsl_linalg_complex_QR_UR_decomp()
   Compute the QR decomposition of the "triangle on top of rectangle" matrix
 
-  [ S ] = Q [ R ]
+  [ U ] = Q [ R ]
   [ A ]     [ 0 ]
 
-where S is N-by-N upper triangular and A is M-by-N dense.
+where U is N-by-N upper triangular and A is M-by-N dense.
 
-Inputs: S   - on input, upper triangular N-by-N matrix
+Inputs: U   - on input, upper triangular N-by-N matrix
               on output, R factor in upper triangle
         A   - on input, dense M-by-N matrix
               on output, Householder matrix V
@@ -63,7 +63,7 @@ Inputs: S   - on input, upper triangular N-by-N matrix
 
 Notes:
 1) Based on the Elmroth/Gustavson algorithm, taking into account the
-sparse structure of the S matrix
+sparse structure of the U matrix
 
 2) With nb = N, T is the N-by-N upper triangular factor of the block
 reflector of all N columns. With nb < N the columns are factored in panels
@@ -89,18 +89,18 @@ Q = I - V T V^H
 */
 
 int
-gsl_linalg_complex_QR_UR_decomp (gsl_matrix_complex * S, gsl_matrix_complex * A, gsl_matrix_complex * T)
+gsl_linalg_complex_QR_UR_decomp (gsl_matrix_complex * U, gsl_matrix_complex * A, gsl_matrix_complex * T)
 {
   const size_t M = A->size1;
-  const size_t N = S->size1;
+  const size_t N = U->size1;
 
-  if (N != S->size2)
+  if (N != U->size2)
     {
-      GSL_ERROR ("S matrix must be square", GSL_ENOTSQR);
+      GSL_ERROR ("U matrix must be square", GSL_ENOTSQR);
     }
   else if (N != A->size2)
     {
-      GSL_ERROR ("S and A have different number of columns", GSL_EBADLEN);
+      GSL_ERROR ("U and A have different number of columns", GSL_EBADLEN);
     }
   else if (T->size1 == 0 || T->size1 > N || T->size2 != N)
     {
@@ -108,13 +108,13 @@ gsl_linalg_complex_QR_UR_decomp (gsl_matrix_complex * S, gsl_matrix_complex * A,
     }
   else if (T->size1 < N)
     {
-      return qr_ur_blocked (S, A, T);
+      return qr_ur_blocked (U, A, T);
     }
   else if (N == 1)
     {
       /* base case, compute Householder transform for single column matrix */
       gsl_complex * T00 = gsl_matrix_complex_ptr(T, 0, 0);
-      gsl_complex * S00 = gsl_matrix_complex_ptr(S, 0, 0);
+      gsl_complex * S00 = gsl_matrix_complex_ptr(U, 0, 0);
       gsl_vector_complex_view v = gsl_matrix_complex_column(A, 0);
       *T00 = qru_householder_transform(S00, &v.vector);
       return GSL_SUCCESS;
@@ -133,9 +133,9 @@ gsl_linalg_complex_QR_UR_decomp (gsl_matrix_complex * S, gsl_matrix_complex * A,
       const size_t N1 = N / 2;
       const size_t N2 = N - N1;
 
-      gsl_matrix_complex_view S11 = gsl_matrix_complex_submatrix(S, 0, 0, N1, N1);
-      gsl_matrix_complex_view S12 = gsl_matrix_complex_submatrix(S, 0, N1, N1, N2);
-      gsl_matrix_complex_view S22 = gsl_matrix_complex_submatrix(S, N1, N1, N2, N2);
+      gsl_matrix_complex_view S11 = gsl_matrix_complex_submatrix(U, 0, 0, N1, N1);
+      gsl_matrix_complex_view S12 = gsl_matrix_complex_submatrix(U, 0, N1, N1, N2);
+      gsl_matrix_complex_view S22 = gsl_matrix_complex_submatrix(U, N1, N1, N2, N2);
 
       gsl_matrix_complex_view A1 = gsl_matrix_complex_submatrix(A, 0, 0, M, N1);
       gsl_matrix_complex_view A2 = gsl_matrix_complex_submatrix(A, 0, N1, M, N2);
@@ -212,12 +212,12 @@ gsl_linalg_complex_QR_UR_decomp (gsl_matrix_complex * S, gsl_matrix_complex * A,
 gsl_linalg_complex_QR_UZ_decomp()
   Compute the QR decomposition of the "triangle on top of trapezoidal" matrix
 
-  [ S ] = Q [ R ]
+  [ U ] = Q [ R ]
   [ A ]     [ 0 ]
 
-where S is N-by-N upper triangular and A is M-by-N upper trapezoidal
+where U is N-by-N upper triangular and A is M-by-N upper trapezoidal
 
-Inputs: S   - on input, upper triangular N-by-N matrix
+Inputs: U   - on input, upper triangular N-by-N matrix
               on output, R factor in upper triangle
         A   - on input, M-by-N upper trapezoidal matrix
               on output, upper trapezoidal of Householder matrix V
@@ -225,7 +225,7 @@ Inputs: S   - on input, upper triangular N-by-N matrix
 
 Notes:
 1) Based on the Elmroth/Gustavson algorithm, taking into account the
-sparse structure of the S,A matrices
+sparse structure of the U,A matrices
 
 2) With nb = N, T is the N-by-N upper triangular factor of the block
 reflector of all N columns; with nb < N the factorization is blocked, as
@@ -246,22 +246,22 @@ Q = I - V T V^H
 */
 
 int
-gsl_linalg_complex_QR_UZ_decomp (gsl_matrix_complex * S, gsl_matrix_complex * A, gsl_matrix_complex * T)
+gsl_linalg_complex_QR_UZ_decomp (gsl_matrix_complex * U, gsl_matrix_complex * A, gsl_matrix_complex * T)
 {
   const size_t M = A->size1;
-  const size_t N = S->size1;
+  const size_t N = U->size1;
 
   if (M < N)
     {
       GSL_ERROR ("M must be >= N", GSL_EBADLEN);
     }
-  else if (N != S->size2)
+  else if (N != U->size2)
     {
-      GSL_ERROR ("S matrix must be square", GSL_ENOTSQR);
+      GSL_ERROR ("U matrix must be square", GSL_ENOTSQR);
     }
   else if (N != A->size2)
     {
-      GSL_ERROR ("S and A must have same number of columns", GSL_EBADLEN);
+      GSL_ERROR ("U and A must have same number of columns", GSL_EBADLEN);
     }
   else if (T->size1 == 0 || T->size1 > N || T->size2 != N)
     {
@@ -269,18 +269,18 @@ gsl_linalg_complex_QR_UZ_decomp (gsl_matrix_complex * S, gsl_matrix_complex * A,
     }
   else if (T->size1 < N)
     {
-      return qr_uz_blocked (S, A, T);
+      return qr_uz_blocked (U, A, T);
     }
   else if (M == N)
     {
       /* triangle on top of triangle */
-      return gsl_linalg_complex_QR_UU_decomp(S, A, T);
+      return gsl_linalg_complex_QR_UU_decomp(U, A, T);
     }
   else if (N == 1)
     {
       /* base case, compute Householder transform for single column matrix */
       gsl_complex * T00 = gsl_matrix_complex_ptr(T, 0, 0);
-      gsl_complex * S00 = gsl_matrix_complex_ptr(S, 0, 0);
+      gsl_complex * S00 = gsl_matrix_complex_ptr(U, 0, 0);
       gsl_vector_complex_view v = gsl_matrix_complex_column(A, 0);
       *T00 = qru_householder_transform(S00, &v.vector);
       return GSL_SUCCESS;
@@ -301,9 +301,9 @@ gsl_linalg_complex_QR_UZ_decomp (gsl_matrix_complex * S, gsl_matrix_complex * A,
       const size_t N1 = N / 2;
       const size_t N2 = N - N1;
 
-      gsl_matrix_complex_view S11 = gsl_matrix_complex_submatrix(S, 0, 0, N1, N1);
-      gsl_matrix_complex_view S12 = gsl_matrix_complex_submatrix(S, 0, N1, N1, N2);
-      gsl_matrix_complex_view S22 = gsl_matrix_complex_submatrix(S, N1, N1, N2, N2);
+      gsl_matrix_complex_view S11 = gsl_matrix_complex_submatrix(U, 0, 0, N1, N1);
+      gsl_matrix_complex_view S12 = gsl_matrix_complex_submatrix(U, 0, N1, N1, N2);
+      gsl_matrix_complex_view S22 = gsl_matrix_complex_submatrix(U, N1, N1, N2, N2);
 
       gsl_matrix_complex_view A1 = gsl_matrix_complex_submatrix(A, 0, 0, M - N, N1);
       gsl_matrix_complex_view A2 = gsl_matrix_complex_submatrix(A, 0, N1, M - N, N2);
@@ -403,20 +403,20 @@ gsl_linalg_complex_QR_UZ_decomp (gsl_matrix_complex * S, gsl_matrix_complex * A,
 gsl_linalg_complex_QR_UU_decomp()
   Compute the QR decomposition of the "triangle on top of triangle" matrix
 
-  [ U ] = Q [ R ]
-  [ S ]     [ 0 ]
+  [ U1 ] = Q [ R ]
+  [ U2 ]     [ 0 ]
 
-where U,S are N-by-N upper triangular
+where U1,U2 are N-by-N upper triangular
 
-Inputs: U   - on input, upper triangular N-by-N matrix
+Inputs: U1  - on input, upper triangular N-by-N matrix
               on output, R factor in upper triangle
-        S   - on input, upper triangular N-by-N matrix
+        U2  - on input, upper triangular N-by-N matrix
               on output, upper triangular Householder matrix V
         T   - (output) block reflector matrix, nb-by-N with 1 <= nb <= N
 
 Notes:
 1) Based on the Elmroth/Gustavson algorithm, taking into account the
-sparse structure of the U,S matrices
+sparse structure of the U1,U2 matrices
 
 2) With nb = N, T is the N-by-N upper triangular factor of the block
 reflector of all N columns; with nb < N the factorization is blocked, as
@@ -428,7 +428,7 @@ described for gsl_linalg_complex_QR_UR_decomp() (see gsl_linalg_complex_QR_UZ_de
 V = [ I  ] N
     [ V~ ] M
 
-with V~ upper triangular: The matrix V~ is stored in S on output;
+with V~ upper triangular: The matrix V~ is stored in U2 on output;
 the identity is not stored
 
 4) The unitary matrix is
@@ -437,21 +437,21 @@ Q = I - V T V^H
 */
 
 int
-gsl_linalg_complex_QR_UU_decomp (gsl_matrix_complex * U, gsl_matrix_complex * S, gsl_matrix_complex * T)
+gsl_linalg_complex_QR_UU_decomp (gsl_matrix_complex * U1, gsl_matrix_complex * U2, gsl_matrix_complex * T)
 {
-  const size_t N = U->size1;
+  const size_t N = U1->size1;
 
-  if (N != U->size2)
+  if (N != U1->size2)
     {
-      GSL_ERROR ("U matrix must be square", GSL_ENOTSQR);
+      GSL_ERROR ("U1 matrix must be square", GSL_ENOTSQR);
     }
-  else if (S->size1 != S->size2)
+  else if (U2->size1 != U2->size2)
     {
-      GSL_ERROR ("S matrix must be square", GSL_ENOTSQR);
+      GSL_ERROR ("U2 matrix must be square", GSL_ENOTSQR);
     }
-  else if (N != S->size1)
+  else if (N != U2->size1)
     {
-      GSL_ERROR ("S and U must have same dimensions", GSL_EBADLEN);
+      GSL_ERROR ("U2 and U1 must have same dimensions", GSL_EBADLEN);
     }
   else if (T->size1 == 0 || T->size1 > N || T->size2 != N)
     {
@@ -460,14 +460,14 @@ gsl_linalg_complex_QR_UU_decomp (gsl_matrix_complex * U, gsl_matrix_complex * S,
   else if (T->size1 < N)
     {
       /* blocked: the triangle on top of trapezoidal code with M = N */
-      return gsl_linalg_complex_QR_UZ_decomp(U, S, T);
+      return gsl_linalg_complex_QR_UZ_decomp(U1, U2, T);
     }
   else if (N == 1)
     {
       /* base case, compute Householder transform for single column matrix */
       gsl_complex * T00 = gsl_matrix_complex_ptr(T, 0, 0);
-      gsl_complex * U00 = gsl_matrix_complex_ptr(U, 0, 0);
-      gsl_complex * S00 = gsl_matrix_complex_ptr(S, 0, 0);
+      gsl_complex * U00 = gsl_matrix_complex_ptr(U1, 0, 0);
+      gsl_complex * S00 = gsl_matrix_complex_ptr(U2, 0, 0);
       *T00 = qruu_householder_transform(U00, S00);
       return GSL_SUCCESS;
     }
@@ -486,12 +486,12 @@ gsl_linalg_complex_QR_UU_decomp (gsl_matrix_complex * U, gsl_matrix_complex * S,
       const size_t N1 = N / 2;
       const size_t N2 = N - N1;
 
-      gsl_matrix_complex_view U11 = gsl_matrix_complex_submatrix(U, 0, 0, N1, N1);
-      gsl_matrix_complex_view U12 = gsl_matrix_complex_submatrix(U, 0, N1, N1, N2);
-      gsl_matrix_complex_view U22 = gsl_matrix_complex_submatrix(U, N1, N1, N2, N2);
+      gsl_matrix_complex_view U11 = gsl_matrix_complex_submatrix(U1, 0, 0, N1, N1);
+      gsl_matrix_complex_view U12 = gsl_matrix_complex_submatrix(U1, 0, N1, N1, N2);
+      gsl_matrix_complex_view U22 = gsl_matrix_complex_submatrix(U1, N1, N1, N2, N2);
 
-      gsl_matrix_complex_view S11 = gsl_matrix_complex_submatrix(S, 0, 0, N1, N1);
-      gsl_matrix_complex_view S12 = gsl_matrix_complex_submatrix(S, 0, N1, N1, N2);
+      gsl_matrix_complex_view S11 = gsl_matrix_complex_submatrix(U2, 0, 0, N1, N1);
+      gsl_matrix_complex_view S12 = gsl_matrix_complex_submatrix(U2, 0, N1, N1, N2);
 
       gsl_matrix_complex_view T11 = gsl_matrix_complex_submatrix(T, 0, 0, N1, N1);
       gsl_matrix_complex_view T12 = gsl_matrix_complex_submatrix(T, 0, N1, N1, N2);
@@ -544,7 +544,7 @@ gsl_linalg_complex_QR_UU_decomp (gsl_matrix_complex * U, gsl_matrix_complex * S,
        * N1 [ S12~ ]       [  0  ] N1
        * N2 [ S22  ]       [  0  ] N2
        */
-      m = gsl_matrix_complex_submatrix(S, 0, N1, N, N2);
+      m = gsl_matrix_complex_submatrix(U2, 0, N1, N, N2);
       status = gsl_linalg_complex_QR_UZ_decomp(&U22.matrix, &m.matrix, &T22.matrix);
       if (status)
         return status;

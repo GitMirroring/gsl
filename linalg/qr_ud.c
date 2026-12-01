@@ -21,6 +21,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <gsl/gsl_linalg.h>
+
+#include "householder_common.c"
 #include <gsl/gsl_math.h>
 #include <gsl/gsl_vector.h>
 #include <gsl/gsl_matrix.h>
@@ -33,7 +35,6 @@
  */
 
 static int aux_QR_TRD_decomp (gsl_matrix * U, gsl_matrix * A, const gsl_vector * D, gsl_matrix * T);
-static double qrtd_householder_transform (double *v0, double *v1);
 static double qrtrd_householder_transform (double *v0, gsl_vector * v, double *d);
 static int qr_ud_blocked (gsl_matrix * U, const gsl_vector * D, gsl_matrix * Y, gsl_matrix * T);
 
@@ -108,8 +109,10 @@ gsl_linalg_QR_UD_decomp (gsl_matrix * U, const gsl_vector * D, gsl_matrix * Y, g
       double * T00 = gsl_matrix_ptr(T, 0, 0);
       double * U00 = gsl_matrix_ptr(U, 0, 0);
       double * Y00 = gsl_matrix_ptr(Y, 0, 0);
+      gsl_vector_view v = gsl_vector_view_array(Y00, 1);
+
       *Y00 = gsl_vector_get(D, 0);
-      *T00 = qrtd_householder_transform(U00, Y00);
+      *T00 = householder_transform(U00, &v.vector);
       return GSL_SUCCESS;
     }
   else
@@ -639,68 +642,6 @@ aux_QR_TRD_decomp (gsl_matrix * U, gsl_matrix * A, const gsl_vector * D, gsl_mat
 
       return GSL_SUCCESS;
     }
-}
-
-/*
-qrtd_householder_transform()
-  This routine is an optimized version of
-gsl_linalg_householder_transform(), designed for the QR
-decomposition of M-by-N matrices of the form:
-
-B = [ U ]
-    [ S ]
-
-where U,S are N-by-N upper triangular.
-This routine computes a householder transformation (tau,v) of a 
-x so that P x = [ I - tau*v*v' ] x annihilates x(1:n-1). x will
-be a subcolumn of the matrix B, and so its structure will be:
-
-x = [ x0 ] <- 1 nonzero value for the diagonal element of U
-    [ y0 ] <- 1 nonzero value for the diagonal element of S
-
-Inputs: v0 - pointer to diagonal element of U
-             on input, v0 = x0;
-        v1 - on input, pointer to diagonal element of S
-             on output, householder vector v
-*/
-
-static double
-qrtd_householder_transform (double *v0, double *v1)
-{
-  /* replace v[0:M-1] with a householder vector (v[0:M-1]) and
-     coefficient tau that annihilate v[1:M-1] */
-
-  double alpha, beta, tau ;
-  
-  /* compute xnorm = || [ 0 ; v ] ||, ignoring zero part of vector */
-  double xnorm = fabs(*v1);
-
-  if (xnorm == 0) 
-    {
-      return 0.0; /* tau = 0 */
-    }
-
-  alpha = *v0;
-  beta = - GSL_SIGN(alpha) * hypot(alpha, xnorm) ;
-  tau = (beta - alpha) / beta ;
-  
-  {
-    double s = (alpha - beta);
-    
-    if (fabs(s) > GSL_DBL_MIN) 
-      {
-        *v1 /= s;
-        *v0 = beta;
-      }
-    else
-      {
-        *v1 *= GSL_DBL_EPSILON / s;
-        *v1 /= GSL_DBL_EPSILON;
-        *v0 = beta;
-      }
-  }
-  
-  return tau;
 }
 
 /*

@@ -209,7 +209,7 @@ gsl_linalg_complex_QR_decomp_r (gsl_matrix_complex * A, gsl_matrix_complex * T)
           gsl_matrix_complex_view V32 = gsl_matrix_complex_submatrix(A, N, N1, M - N, N2);
 
           gsl_blas_zgemm(CblasConjTrans, CblasNoTrans, GSL_COMPLEX_ONE, &V31.matrix, &V32.matrix,
-                         GSL_COMPLEX_ONE, &T12.matrix);                                            /* T12 := T12 + V31^T * V32 */
+                         GSL_COMPLEX_ONE, &T12.matrix);                                            /* T12 := T12 + V31^H * V32 */
         }
 
       gsl_blas_ztrmm(CblasLeft, CblasUpper, CblasNoTrans, CblasNonUnit, GSL_COMPLEX_NEGONE,
@@ -497,7 +497,8 @@ gsl_linalg_complex_QR_unpack_r(const gsl_matrix_complex * QR, const gsl_matrix_c
 
       unpack_Q1(&Q1.matrix);
 
-      /* copy R */
+      /* copy R, with zeros below the diagonal */
+      gsl_matrix_complex_set_zero(R);
       gsl_matrix_complex_tricpy(CblasUpper, CblasNonUnit, R, &RV.matrix);
 
       return GSL_SUCCESS;
@@ -505,7 +506,7 @@ gsl_linalg_complex_QR_unpack_r(const gsl_matrix_complex * QR, const gsl_matrix_c
 }
 
 /*
-gsl_linalg_QR_QHvec_r()
+gsl_linalg_complex_QR_QHvec_r()
   Apply M-by-M Q^H to the M-by-1 vector b
 
 Inputs: QR   - [R; V] matrix encoded by gsl_linalg_complex_QR_decomp_r
@@ -570,7 +571,7 @@ gsl_linalg_complex_QR_QHvec_r(const gsl_matrix_complex * QR, const gsl_matrix_co
 }
 
 /*
-gsl_linalg_QR_QHmat_r()
+gsl_linalg_complex_QR_QHmat_r()
   Apply M-by-M Q^H to the M-by-K matrix B
 
 Inputs: QR   - [R; V] matrix encoded by gsl_linalg_complex_QR_decomp_r
