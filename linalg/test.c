@@ -395,6 +395,7 @@ gsl_matrix * moler10;
 #include "test_luc.c"
 #include "test_lu_band.c"
 #include "test_lq.c"
+#include "test_lqc.c"
 #include "test_tri.c"
 #include "test_ql.c"
 #include "test_qr.c"
@@ -3333,6 +3334,8 @@ main(void)
   gsl_test(test_LQ_lssolve_T(),          "LQ LS Solve_T");
   gsl_test(test_LQ_lssolve(),            "LQ LS Solve");
   gsl_test(test_LQ_update(),             "LQ Rank-1 Update");
+  gsl_test(test_LQ_r(r),                 "LQ Decomposition (recursive and blocked)");
+  gsl_test(test_LQc_r(r),                "Complex LQ Decomposition (recursive and blocked)");
   gsl_test(test_QRPT_decomp(),           "PTLQ Decomposition");
   gsl_test(test_PTLQ_solve(),            "PTLQ Solve");
 

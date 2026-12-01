@@ -1102,6 +1102,93 @@ an underdetermined system of equations :math:`A x = b`, where :math:`A` is
    This function applies :math:`Q^T` to the vector :data:`v`, storing the result :math:`Q^T v` in
    :data:`v` on output.
 
+The functions below compute and use the :math:`LQ` decomposition with
+Level 3 BLAS, by the recursive algorithm of Elmroth and Gustavson applied
+to the rows of the matrix. They are the counterparts of the functions
+ending in :code:`_r` of the :math:`QR` decomposition, and are much faster
+than the functions above for larger matrices. The matrix :math:`Q` is
+represented by the Householder vectors, stored as the rows of the
+:math:`M`-by-:math:`N` unit upper trapezoidal matrix :math:`Y` in the part
+of :data:`A` above the diagonal, and an upper triangular matrix :math:`T`:
+
+.. only:: not texinfo
+
+   .. math:: Q^T = I - Y^T T Y
+
+.. only:: texinfo
+
+   ::
+
+      Q^T = I - Y^T T Y
+
+(with :math:`Q^{\dagger} = I - Y^{\dagger} T Y` in the complex case).
+
+.. function:: int gsl_linalg_LQ_decomp_r (gsl_matrix * A, gsl_matrix * T)
+              int gsl_linalg_complex_LQ_decomp_r (gsl_matrix_complex * A, gsl_matrix_complex * T)
+
+   These functions factor the :math:`M`-by-:math:`N` matrix :data:`A`,
+   :math:`M \le N`, into the :math:`LQ` decomposition :math:`A = L Q`. On
+   output the lower triangle of :data:`A` contains the :math:`M`-by-:math:`M`
+   matrix :math:`L`, and the elements above the diagonal contain the rows of
+   :math:`Y`.
+
+   The matrix :data:`T` is :math:`nb`-by-:math:`M` with
+   :math:`1 \le nb \le M`. With :math:`nb = M` it receives the upper
+   triangular factor :math:`T` of the block reflector of all :math:`M`
+   rows. With :math:`nb < M` the rows are factored in panels of :math:`nb`,
+   each with its own triangular factor, as described for
+   :func:`gsl_linalg_QR_decomp_r`; this needs less memory and is faster for
+   larger matrices. The functions below accept either form.
+
+.. function:: int gsl_linalg_LQ_lssolve_r (const gsl_matrix * LQ, const gsl_matrix * T, const gsl_vector * b, gsl_vector * x, gsl_vector * work)
+              int gsl_linalg_complex_LQ_lssolve_r (const gsl_matrix_complex * LQ, const gsl_matrix_complex * T, const gsl_vector_complex * b, gsl_vector_complex * x, gsl_vector_complex * work)
+
+   These functions find the minimum norm solution of the underdetermined
+   system :math:`A x = b`, where the :math:`M`-by-:math:`N` matrix :math:`A`
+   has :math:`M \le N` and full row rank, using the decomposition
+   (:data:`LQ`, :data:`T`). The right hand side :data:`b` has length
+   :math:`M`, the solution :data:`x` length :math:`N`, and the workspace
+   :data:`work` length :math:`M`.
+
+.. function:: int gsl_linalg_LQ_unpack_r (const gsl_matrix * LQ, const gsl_matrix * T, gsl_matrix * Q, gsl_matrix * L)
+              int gsl_linalg_complex_LQ_unpack_r (const gsl_matrix_complex * LQ, const gsl_matrix_complex * T, gsl_matrix_complex * Q, gsl_matrix_complex * L)
+
+   These functions unpack the decomposition (:data:`LQ`, :data:`T`) into the
+   :math:`N`-by-:math:`N` matrix :data:`Q` and the :math:`M`-by-:math:`M`
+   lower triangular matrix :data:`L`.
+
+.. function:: int gsl_linalg_LQ_Qvec_r (const gsl_matrix * LQ, const gsl_matrix * T, gsl_vector * v, gsl_vector * work)
+              int gsl_linalg_LQ_QTvec_r (const gsl_matrix * LQ, const gsl_matrix * T, gsl_vector * v, gsl_vector * work)
+              int gsl_linalg_complex_LQ_Qvec_r (const gsl_matrix_complex * LQ, const gsl_matrix_complex * T, gsl_vector_complex * v, gsl_vector_complex * work)
+              int gsl_linalg_complex_LQ_QHvec_r (const gsl_matrix_complex * LQ, const gsl_matrix_complex * T, gsl_vector_complex * v, gsl_vector_complex * work)
+
+   These functions apply :math:`Q`, or :math:`Q^T` (:math:`Q^{\dagger}`), to
+   the vector :data:`v` of length :math:`N`, storing the result in
+   :data:`v`. Additional workspace of length :math:`M` is required in
+   :data:`work`.
+
+.. function:: int gsl_linalg_LQ_Qmat_r (const gsl_matrix * LQ, const gsl_matrix * T, gsl_matrix * B, gsl_matrix * work)
+              int gsl_linalg_LQ_QTmat_r (const gsl_matrix * LQ, const gsl_matrix * T, gsl_matrix * B, gsl_matrix * work)
+              int gsl_linalg_complex_LQ_Qmat_r (const gsl_matrix_complex * LQ, const gsl_matrix_complex * T, gsl_matrix_complex * B, gsl_matrix_complex * work)
+              int gsl_linalg_complex_LQ_QHmat_r (const gsl_matrix_complex * LQ, const gsl_matrix_complex * T, gsl_matrix_complex * B, gsl_matrix_complex * work)
+
+   These functions apply :math:`Q`, or :math:`Q^T` (:math:`Q^{\dagger}`), to
+   the :math:`N`-by-:math:`K` matrix :data:`B` from the left, storing the
+   result :math:`Q B` or :math:`Q^T B` (:math:`Q^{\dagger} B`) in :data:`B`.
+   Additional workspace of size :math:`M`-by-:math:`K` is required in
+   :data:`work`.
+
+.. function:: int gsl_linalg_LQ_matQ_r (const gsl_matrix * LQ, const gsl_matrix * T, gsl_matrix * B, gsl_matrix * work)
+              int gsl_linalg_LQ_matQT_r (const gsl_matrix * LQ, const gsl_matrix * T, gsl_matrix * B, gsl_matrix * work)
+              int gsl_linalg_complex_LQ_matQ_r (const gsl_matrix_complex * LQ, const gsl_matrix_complex * T, gsl_matrix_complex * B, gsl_matrix_complex * work)
+              int gsl_linalg_complex_LQ_matQH_r (const gsl_matrix_complex * LQ, const gsl_matrix_complex * T, gsl_matrix_complex * B, gsl_matrix_complex * work)
+
+   These functions apply :math:`Q`, or :math:`Q^T` (:math:`Q^{\dagger}`), to
+   the :math:`K`-by-:math:`N` matrix :data:`B` from the right, storing the
+   result :math:`B Q` or :math:`B Q^T` (:math:`B Q^{\dagger}`) in :data:`B`.
+   Additional workspace of size :math:`M`-by-:math:`K` is required in
+   :data:`work`.
+
 .. index:: QL decomposition
 
 QL Decomposition

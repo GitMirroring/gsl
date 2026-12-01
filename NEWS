@@ -1,5 +1,7 @@
 * What is new in gsl-2.10:
 
+** new recursive and blocked LQ decomposition with Level 3 BLAS
+
 ** new functions gsl_linalg_QR_Qvec_r, gsl_linalg_QR_Qmat_r,
    gsl_linalg_QR_matQ_r and gsl_linalg_QR_matQT_r, and the complex
    variants

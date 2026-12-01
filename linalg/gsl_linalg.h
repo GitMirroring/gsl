@@ -553,6 +553,55 @@ int gsl_linalg_LQ_lssolve(const gsl_matrix * LQ, const gsl_vector * tau,
 
 int gsl_linalg_LQ_QTvec(const gsl_matrix * LQ, const gsl_vector * tau, gsl_vector * v);
 
+/* recursive and blocked LQ decomposition */
+
+int gsl_linalg_LQ_decomp_r (gsl_matrix * A, gsl_matrix * T);
+
+int gsl_linalg_LQ_lssolve_r (const gsl_matrix * LQ, const gsl_matrix * T, const gsl_vector * b,
+                             gsl_vector * x, gsl_vector * work);
+
+int gsl_linalg_LQ_unpack_r (const gsl_matrix * LQ, const gsl_matrix * T, gsl_matrix * Q, gsl_matrix * L);
+
+int gsl_linalg_LQ_QTvec_r (const gsl_matrix * LQ, const gsl_matrix * T, gsl_vector * b, gsl_vector * work);
+
+int gsl_linalg_LQ_Qvec_r (const gsl_matrix * LQ, const gsl_matrix * T, gsl_vector * b, gsl_vector * work);
+
+int gsl_linalg_LQ_QTmat_r (const gsl_matrix * LQ, const gsl_matrix * T, gsl_matrix * B, gsl_matrix * work);
+
+int gsl_linalg_LQ_Qmat_r (const gsl_matrix * LQ, const gsl_matrix * T, gsl_matrix * B, gsl_matrix * work);
+
+int gsl_linalg_LQ_matQ_r (const gsl_matrix * LQ, const gsl_matrix * T, gsl_matrix * B, gsl_matrix * work);
+
+int gsl_linalg_LQ_matQT_r (const gsl_matrix * LQ, const gsl_matrix * T, gsl_matrix * B, gsl_matrix * work);
+
+/* complex recursive and blocked LQ decomposition */
+
+int gsl_linalg_complex_LQ_decomp_r (gsl_matrix_complex * A, gsl_matrix_complex * T);
+
+int gsl_linalg_complex_LQ_lssolve_r (const gsl_matrix_complex * LQ, const gsl_matrix_complex * T, const gsl_vector_complex * b,
+                                     gsl_vector_complex * x, gsl_vector_complex * work);
+
+int gsl_linalg_complex_LQ_unpack_r (const gsl_matrix_complex * LQ, const gsl_matrix_complex * T,
+                                    gsl_matrix_complex * Q, gsl_matrix_complex * L);
+
+int gsl_linalg_complex_LQ_QHvec_r (const gsl_matrix_complex * LQ, const gsl_matrix_complex * T,
+                                   gsl_vector_complex * b, gsl_vector_complex * work);
+
+int gsl_linalg_complex_LQ_Qvec_r (const gsl_matrix_complex * LQ, const gsl_matrix_complex * T,
+                                  gsl_vector_complex * b, gsl_vector_complex * work);
+
+int gsl_linalg_complex_LQ_QHmat_r (const gsl_matrix_complex * LQ, const gsl_matrix_complex * T,
+                                   gsl_matrix_complex * B, gsl_matrix_complex * work);
+
+int gsl_linalg_complex_LQ_Qmat_r (const gsl_matrix_complex * LQ, const gsl_matrix_complex * T,
+                                  gsl_matrix_complex * B, gsl_matrix_complex * work);
+
+int gsl_linalg_complex_LQ_matQ_r (const gsl_matrix_complex * LQ, const gsl_matrix_complex * T,
+                                  gsl_matrix_complex * B, gsl_matrix_complex * work);
+
+int gsl_linalg_complex_LQ_matQH_r (const gsl_matrix_complex * LQ, const gsl_matrix_complex * T,
+                                   gsl_matrix_complex * B, gsl_matrix_complex * work);
+
 int gsl_linalg_LQ_solve_T (const gsl_matrix * LQ, const gsl_vector * tau, 
 			 const gsl_vector * b, gsl_vector * x);
 

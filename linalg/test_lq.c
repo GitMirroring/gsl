@@ -867,3 +867,169 @@ test_LQ_update(void)
 
   return s;
 }
+
+/*
+ * recursive and blocked LQ decomposition of an M-by-N matrix, M <= N, with
+ * panels of nb rows: A = [ L 0 ] Q with Q orthogonal; Q b, Q^T b, Q B,
+ * Q^T B, C Q and C Q^T against products with the explicit Q; and the
+ * minimum norm solution of A x = c
+ */
+static int
+test_LQ_r_eps(const gsl_matrix * A, const size_t nb, const double eps, gsl_rng * r)
+{
+  int s = 0;
+  const size_t M = A->size1;
+  const size_t N = A->size2;
+  const size_t K = 3;
+  gsl_matrix * LQ = gsl_matrix_alloc(M, N);
+  gsl_matrix * T = gsl_matrix_alloc(nb, M);
+  gsl_matrix * Q = gsl_matrix_alloc(N, N);
+  gsl_matrix * L = gsl_matrix_alloc(M, M);
+  gsl_matrix * I = gsl_matrix_alloc(N, N);
+  gsl_matrix * QQT = gsl_matrix_alloc(N, N);
+  gsl_matrix * A1 = gsl_matrix_alloc(M, N);
+  gsl_matrix * B = gsl_matrix_alloc(N, K);
+  gsl_matrix * B1 = gsl_matrix_alloc(N, K);
+  gsl_matrix * B2 = gsl_matrix_alloc(N, K);
+  gsl_matrix * C = gsl_matrix_alloc(K, N);
+  gsl_matrix * C1 = gsl_matrix_alloc(K, N);
+  gsl_matrix * C2 = gsl_matrix_alloc(K, N);
+  gsl_matrix * workM = gsl_matrix_alloc(M, K);
+  gsl_vector * b = gsl_vector_alloc(N);
+  gsl_vector * b1 = gsl_vector_alloc(N);
+  gsl_vector * b2 = gsl_vector_alloc(N);
+  gsl_vector * c = gsl_vector_alloc(M);
+  gsl_vector * c1 = gsl_vector_alloc(M);
+  gsl_vector * work = gsl_vector_alloc(M);
+  gsl_matrix_const_view Q1 = gsl_matrix_const_submatrix(Q, 0, 0, M, N);
+  char desc[128];
+
+  sprintf(desc, "LQ_r (%lu,%lu) nb=%lu", (unsigned long) M, (unsigned long) N, (unsigned long) nb);
+
+  create_random_matrix(B, r);
+  create_random_matrix(C, r);
+  create_random_vector(b, r);
+  create_random_vector(c, r);
+
+  gsl_matrix_memcpy(LQ, A);
+  s += gsl_linalg_LQ_decomp_r(LQ, T);
+  s += gsl_linalg_LQ_unpack_r(LQ, T, Q, L);
+
+  /* Q Q^T = I */
+  gsl_matrix_set_identity(I);
+  gsl_blas_dgemm(CblasNoTrans, CblasTrans, 1.0, Q, Q, 0.0, QQT);
+  s += test_matrix_normwise(QQT, I, eps, desc, " Q Q^T");
+
+  /* [ L 0 ] Q = A */
+  gsl_blas_dgemm(CblasNoTrans, CblasNoTrans, 1.0, L, &Q1.matrix, 0.0, A1);
+  s += test_matrix_normwise(A1, A, eps, desc, " L Q");
+
+  /* Q b */
+  gsl_vector_memcpy(b1, b);
+  s += gsl_linalg_LQ_Qvec_r(LQ, T, b1, work);
+  gsl_blas_dgemv(CblasNoTrans, 1.0, Q, b, 0.0, b2);
+  s += test_solution_normwise(b1, b2, eps, desc, " Qvec_r");
+
+  /* Q^T b */
+  gsl_vector_memcpy(b1, b);
+  s += gsl_linalg_LQ_QTvec_r(LQ, T, b1, work);
+  gsl_blas_dgemv(CblasTrans, 1.0, Q, b, 0.0, b2);
+  s += test_solution_normwise(b1, b2, eps, desc, " QTvec_r");
+
+  /* Q B */
+  gsl_matrix_memcpy(B1, B);
+  s += gsl_linalg_LQ_Qmat_r(LQ, T, B1, workM);
+  gsl_blas_dgemm(CblasNoTrans, CblasNoTrans, 1.0, Q, B, 0.0, B2);
+  s += test_matrix_normwise(B1, B2, eps, desc, " Qmat_r");
+
+  /* Q^T B */
+  gsl_matrix_memcpy(B1, B);
+  s += gsl_linalg_LQ_QTmat_r(LQ, T, B1, workM);
+  gsl_blas_dgemm(CblasTrans, CblasNoTrans, 1.0, Q, B, 0.0, B2);
+  s += test_matrix_normwise(B1, B2, eps, desc, " QTmat_r");
+
+  /* C Q */
+  gsl_matrix_memcpy(C1, C);
+  s += gsl_linalg_LQ_matQ_r(LQ, T, C1, workM);
+  gsl_blas_dgemm(CblasNoTrans, CblasNoTrans, 1.0, C, Q, 0.0, C2);
+  s += test_matrix_normwise(C1, C2, eps, desc, " matQ_r");
+
+  /* C Q^T */
+  gsl_matrix_memcpy(C1, C);
+  s += gsl_linalg_LQ_matQT_r(LQ, T, C1, workM);
+  gsl_blas_dgemm(CblasNoTrans, CblasTrans, 1.0, C, Q, 0.0, C2);
+  s += test_matrix_normwise(C1, C2, eps, desc, " matQT_r");
+
+  /* minimum norm solution x of A x = c: A x = c, and Q x is zero in its last N - M elements */
+  s += gsl_linalg_LQ_lssolve_r(LQ, T, c, b1, work);
+  gsl_blas_dgemv(CblasNoTrans, 1.0, A, b1, 0.0, c1);
+  s += test_solution_normwise(c1, c, 1.0e6 * eps, desc, " lssolve_r A x = c");
+
+  if (N > M)
+    {
+      gsl_vector_view t1 = gsl_vector_subvector(b1, M, N - M);
+
+      gsl_blas_dgemv(CblasNoTrans, 1.0, Q, b1, 0.0, b2);
+
+      /* compare [ (Q x)(0:M) ; (Q x)(M:N) ] with [ (Q x)(0:M) ; 0 ], relative to its norm */
+      gsl_vector_memcpy(b1, b2);
+      gsl_vector_set_zero(&t1.vector);
+      s += test_solution_normwise(b2, b1, 1.0e6 * eps, desc, " lssolve_r minimum norm");
+    }
+
+  gsl_matrix_free(LQ);
+  gsl_matrix_free(T);
+  gsl_matrix_free(Q);
+  gsl_matrix_free(L);
+  gsl_matrix_free(I);
+  gsl_matrix_free(QQT);
+  gsl_matrix_free(A1);
+  gsl_matrix_free(B);
+  gsl_matrix_free(B1);
+  gsl_matrix_free(B2);
+  gsl_matrix_free(C);
+  gsl_matrix_free(C1);
+  gsl_matrix_free(C2);
+  gsl_matrix_free(workM);
+  gsl_vector_free(b);
+  gsl_vector_free(b1);
+  gsl_vector_free(b2);
+  gsl_vector_free(c);
+  gsl_vector_free(c1);
+  gsl_vector_free(work);
+
+  return s;
+}
+
+static int
+test_LQ_r(gsl_rng * r)
+{
+  int s = 0;
+  const size_t nbs[] = { 1, 2, 3, 5, 8 };
+  size_t M, N, k;
+
+  for (N = 1; N <= 30; ++N)
+    {
+      for (M = 1; M <= N; ++M)
+        {
+          const double eps = 1.0e3 * N * GSL_DBL_EPSILON;
+          gsl_matrix * A = gsl_matrix_alloc(M, N);
+
+          create_random_matrix(A, r);
+
+          /* one block reflector of all M rows */
+          s += test_LQ_r_eps(A, M, eps, r);
+
+          /* panels of nb < M rows */
+          for (k = 0; k < sizeof(nbs) / sizeof(nbs[0]); ++k)
+            {
+              if (nbs[k] < M)
+                s += test_LQ_r_eps(A, nbs[k], eps, r);
+            }
+
+          gsl_matrix_free(A);
+        }
+    }
+
+  return s;
+}
