@@ -60,6 +60,10 @@
  */
 
 static int bband_check (const gsl_matrix * A, const gsl_matrix * TU, const gsl_matrix * TV);
+static double * bband_ptr (gsl_matrix * W, const size_t qw, const size_t i, const size_t j);
+static void bband_rowgen (const double x, const double y, double * c, double * s);
+static void bband_rot (const double c, const double s, double * x, double * y);
+static void bband_rot_rows (gsl_matrix * B, const size_t p, const size_t q, const double c, const double s);
 
 /*
 gsl_linalg_bidiag_band_reduce()
@@ -257,6 +261,191 @@ gsl_linalg_bidiag_band_UTmat (const gsl_matrix * A, const gsl_matrix * TU, gsl_m
     }
 }
 
+/*
+gsl_linalg_bidiag_band_decomp()
+  Reduce a band matrix to real upper bidiagonal form, A = Q B P^T
+
+Inputs: M         - number of rows of A, M >= N
+        lb        - number of subdiagonals of A
+        ub        - number of superdiagonals of A
+        AB        - A in packed band format, N-by-(lb+ub+1):
+                    AB(j, ub + i - j) = A(i,j) for max(0,j-ub) <= i <= min(M-1,j+lb)
+        diag      - (output) diagonal of B, length N
+        superdiag - (output) superdiagonal of B, length N-1
+        QTB       - M-by-K matrix replaced by Q^T QTB on output, or NULL
+        PTC       - N-by-K matrix replaced by P^T PTC on output, or NULL
+        work      - workspace, N-by-(2*lb+ub+3)
+
+Return: success/error
+
+Notes:
+1) The subdiagonals are first eliminated column by column with rotations
+of adjacent rows, which gives an upper triangular band matrix with lb + ub
+superdiagonals (the QR decomposition of a band matrix).
+
+2) The superdiagonals k = lb+ub, ..., 2 are then eliminated one at a time,
+from the outermost one (Rutishauser; Schwarz). The element (i,i+k) is
+annihilated by a rotation of the columns i+k-1 and i+k, which creates a
+nonzero element below the diagonal; this is removed by a rotation of two
+rows, which creates a nonzero element on superdiagonal k+1 further down
+(the bulge), and so on, k rows and columns at a time, until the bulge
+leaves the matrix. The cost is O(N^2 (lb + ub)).
+
+3) The rotations of rows are applied to QTB and those of columns to PTC,
+so that Q and P need not be stored; with the identity matrix on input,
+QTB = Q^T and PTC = P^T on output.
+*/
+
+int
+gsl_linalg_bidiag_band_decomp (const size_t M, const size_t lb, const size_t ub, const gsl_matrix * AB,
+                               gsl_vector * diag, gsl_vector * superdiag, gsl_matrix * QTB,
+                               gsl_matrix * PTC, gsl_matrix * work)
+{
+  const size_t N = AB->size1;
+
+  if (N == 0)
+    {
+      GSL_ERROR ("matrix must have N > 0", GSL_EBADLEN);
+    }
+  else if (M < N)
+    {
+      GSL_ERROR ("M must be >= N", GSL_EBADLEN);
+    }
+  else if (lb >= M)
+    {
+      GSL_ERROR ("lower bandwidth must be less than M", GSL_EDOM);
+    }
+  else if (ub >= N)
+    {
+      GSL_ERROR ("upper bandwidth must be less than N", GSL_EDOM);
+    }
+  else if (AB->size2 != lb + ub + 1)
+    {
+      GSL_ERROR ("AB must be N-by-(lb+ub+1)", GSL_EBADLEN);
+    }
+  else if (diag->size != N)
+    {
+      GSL_ERROR ("diag must have length N", GSL_EBADLEN);
+    }
+  else if (superdiag->size + 1 != N)
+    {
+      GSL_ERROR ("superdiag must have length N-1", GSL_EBADLEN);
+    }
+  else if (QTB != NULL && QTB->size1 != M)
+    {
+      GSL_ERROR ("QTB must have M rows", GSL_EBADLEN);
+    }
+  else if (PTC != NULL && PTC->size1 != N)
+    {
+      GSL_ERROR ("PTC must have N rows", GSL_EBADLEN);
+    }
+  else if (work->size1 != N || work->size2 != 2 * lb + ub + 3)
+    {
+      GSL_ERROR ("workspace must be N-by-(2*lb+ub+3)", GSL_EBADLEN);
+    }
+  else
+    {
+      /*
+       * working band matrix with lb+1 subdiagonals and qw = lb+ub+1
+       * superdiagonals: element (i,j) is work(j, qw + i - j)
+       */
+      const size_t qw = lb + ub + 1;
+      const size_t kmax = GSL_MIN (N - 1, lb + ub);
+      size_t i, j, k, c;
+      double cs, sn;
+
+      gsl_matrix_set_zero(work);
+
+      for (j = 0; j < N; ++j)
+        {
+          const size_t i0 = (j > ub) ? j - ub : 0;
+          const size_t i1 = GSL_MIN (M - 1, j + lb);
+
+          for (i = i0; i <= i1; ++i)
+            *bband_ptr(work, qw, i, j) = gsl_matrix_get(AB, j, ub + i - j);
+        }
+
+      /* eliminate the subdiagonals */
+      for (j = 0; j < N && lb > 0; ++j)
+        {
+          const size_t c1 = GSL_MIN (N - 1, j + lb + ub);
+
+          for (i = GSL_MIN (M - 1, j + lb); i > j; --i)
+            {
+              double * x = bband_ptr(work, qw, i - 1, j);
+              double * y = bband_ptr(work, qw, i, j);
+
+              if (*y == 0.0)
+                continue;
+
+              bband_rowgen(*x, *y, &cs, &sn);
+
+              for (c = j; c <= c1; ++c)
+                bband_rot(cs, sn, bband_ptr(work, qw, i - 1, c), bband_ptr(work, qw, i, c));
+
+              *y = 0.0;
+              bband_rot_rows(QTB, i - 1, i, cs, sn);
+            }
+        }
+
+      /* eliminate the superdiagonals k = kmax, ..., 2 */
+      for (k = kmax; k >= 2; --k)
+        {
+          for (i = 0; i + k < N; ++i)
+            {
+              size_t r1 = i;          /* row of the element to annihilate */
+              size_t c2 = i + k;      /* its column */
+
+              if (*bband_ptr(work, qw, r1, c2) == 0.0)
+                continue;
+
+              for (;;)
+                {
+                  const size_t c1 = c2 - 1;
+                  size_t r;
+
+                  /* rotate columns c1, c2 to annihilate (r1,c2); fills (c2,c1) */
+                  bband_rowgen(*bband_ptr(work, qw, r1, c1), *bband_ptr(work, qw, r1, c2), &cs, &sn);
+
+                  for (r = r1; r <= c2; ++r)
+                    bband_rot(cs, sn, bband_ptr(work, qw, r, c1), bband_ptr(work, qw, r, c2));
+
+                  *bband_ptr(work, qw, r1, c2) = 0.0;
+                  bband_rot_rows(PTC, c1, c2, cs, sn);
+
+                  /* rotate rows c1, c2 to annihilate (c2,c1); fills (c1,c2+k) */
+                  {
+                    const size_t cend = GSL_MIN (N - 1, c2 + k);
+
+                    bband_rowgen(*bband_ptr(work, qw, c1, c1), *bband_ptr(work, qw, c2, c1), &cs, &sn);
+
+                    for (c = c1; c <= cend; ++c)
+                      bband_rot(cs, sn, bband_ptr(work, qw, c1, c), bband_ptr(work, qw, c2, c));
+
+                    *bband_ptr(work, qw, c2, c1) = 0.0;
+                    bband_rot_rows(QTB, c1, c2, cs, sn);
+                  }
+
+                  /* the bulge (c1,c2+k), if it is inside the matrix */
+                  if (c2 + k > N - 1)
+                    break;
+
+                  r1 = c1;
+                  c2 = c2 + k;
+                }
+            }
+        }
+
+      for (i = 0; i < N; ++i)
+        gsl_vector_set(diag, i, *bband_ptr(work, qw, i, i));
+
+      for (i = 0; i + 1 < N; ++i)
+        gsl_vector_set(superdiag, i, *bband_ptr(work, qw, i, i + 1));
+
+      return GSL_SUCCESS;
+    }
+}
+
 /*********************************************************
  *                 INTERNAL ROUTINES                     *
  *********************************************************/
@@ -286,4 +475,53 @@ bband_check (const gsl_matrix * A, const gsl_matrix * TU, const gsl_matrix * TV)
     }
 
   return GSL_SUCCESS;
+}
+
+/* element (i,j) of the working band matrix of gsl_linalg_bidiag_band_decomp() */
+static double *
+bband_ptr (gsl_matrix * W, const size_t qw, const size_t i, const size_t j)
+{
+  return gsl_matrix_ptr(W, j, qw + i - j);
+}
+
+/* rotation (c,s) which annihilates y: [ c s ; -s c ] [ x ; y ] = [ r ; 0 ] */
+static void
+bband_rowgen (const double x, const double y, double * c, double * s)
+{
+  const double r = gsl_hypot(x, y);
+
+  if (r == 0.0)
+    {
+      *c = 1.0;
+      *s = 0.0;
+    }
+  else
+    {
+      *c = x / r;
+      *s = y / r;
+    }
+}
+
+/* [ x ; y ] := [ c s ; -s c ] [ x ; y ] */
+static void
+bband_rot (const double c, const double s, double * x, double * y)
+{
+  const double xv = *x, yv = *y;
+
+  *x = c * xv + s * yv;
+  *y = c * yv - s * xv;
+}
+
+/* rows p and q of B := [ c s ; -s c ] [ row p ; row q ] (B may be NULL) */
+static void
+bband_rot_rows (gsl_matrix * B, const size_t p, const size_t q, const double c, const double s)
+{
+  if (B != NULL)
+    {
+      const size_t K = B->size2;
+      size_t j;
+
+      for (j = 0; j < K; ++j)
+        bband_rot(c, s, gsl_matrix_ptr(B, p, j), gsl_matrix_ptr(B, q, j));
+    }
 }

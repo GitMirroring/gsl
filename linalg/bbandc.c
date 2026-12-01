@@ -20,6 +20,7 @@
 #include <config.h>
 #include <gsl/gsl_math.h>
 #include <gsl/gsl_complex.h>
+#include <gsl/gsl_complex_math.h>
 #include <gsl/gsl_vector.h>
 #include <gsl/gsl_matrix.h>
 #include <gsl/gsl_blas.h>
@@ -60,7 +61,15 @@
  * decomposition.
  */
 
-static int bband_check (const gsl_matrix_complex * A, const gsl_matrix_complex * TU, const gsl_matrix_complex * TV);
+static int bband_check (const gsl_matrix_complex * A, const gsl_matrix_complex * TU,
+                        const gsl_matrix_complex * TV);
+static gsl_complex * bband_ptr (gsl_matrix_complex * W, const size_t qw, const size_t i, const size_t j);
+static void bband_rowgen (const gsl_complex x, const gsl_complex y, double * c, gsl_complex * s);
+static void bband_colgen (const gsl_complex a, const gsl_complex b, double * c, gsl_complex * s);
+static void bband_rot (const double c, const gsl_complex s, gsl_complex * x, gsl_complex * y);
+static void bband_colrot (const double c, const gsl_complex s, gsl_complex * x, gsl_complex * y);
+static void bband_rot_rows (gsl_matrix_complex * B, const size_t p, const size_t q, const double c,
+                            const gsl_complex s);
 
 /*
 gsl_linalg_complex_bidiag_band_reduce()
@@ -260,6 +269,247 @@ gsl_linalg_complex_bidiag_band_UHmat (const gsl_matrix_complex * A, const gsl_ma
     }
 }
 
+/*
+gsl_linalg_complex_bidiag_band_decomp()
+  Reduce a band matrix to real upper bidiagonal form, A = Q B P^H
+
+Inputs: M         - number of rows of A, M >= N
+        lb        - number of subdiagonals of A
+        ub        - number of superdiagonals of A
+        AB        - A in packed band format, N-by-(lb+ub+1):
+                    AB(j, ub + i - j) = A(i,j) for max(0,j-ub) <= i <= min(M-1,j+lb)
+        diag      - (output) diagonal of B, length N
+        superdiag - (output) superdiagonal of B, length N-1
+        QTB       - M-by-K matrix replaced by Q^H QTB on output, or NULL
+        PTC       - N-by-K matrix replaced by P^H PTC on output, or NULL
+        work      - workspace, N-by-(2*lb+ub+3)
+
+Return: success/error
+
+Notes:
+1) The subdiagonals are first eliminated column by column with rotations
+of adjacent rows, which gives an upper triangular band matrix with lb + ub
+superdiagonals (the QR decomposition of a band matrix).
+
+2) The superdiagonals k = lb+ub, ..., 2 are then eliminated one at a time,
+from the outermost one (Rutishauser; Schwarz). The element (i,i+k) is
+annihilated by a rotation of the columns i+k-1 and i+k, which creates a
+nonzero element below the diagonal; this is removed by a rotation of two
+rows, which creates a nonzero element on superdiagonal k+1 further down
+(the bulge), and so on, k rows and columns at a time, until the bulge
+leaves the matrix. The cost is O(N^2 (lb + ub)).
+
+3) The rotations of rows are applied to QTB and those of columns to PTC,
+so that Q and P need not be stored; with the identity matrix on input,
+QTB = Q^H and PTC = P^H on output.
+
+4) The rotations have a real cosine and a complex sine. The bidiagonal
+matrix they give is complex; its elements are made real and non-negative
+by multiplying its rows and columns by phase factors, which are applied to
+QTB and PTC as well.
+*/
+
+int
+gsl_linalg_complex_bidiag_band_decomp (const size_t M, const size_t lb, const size_t ub,
+                                       const gsl_matrix_complex * AB, gsl_vector * diag,
+                                       gsl_vector * superdiag, gsl_matrix_complex * QTB,
+                                       gsl_matrix_complex * PTC, gsl_matrix_complex * work)
+{
+  const size_t N = AB->size1;
+
+  if (N == 0)
+    {
+      GSL_ERROR ("matrix must have N > 0", GSL_EBADLEN);
+    }
+  else if (M < N)
+    {
+      GSL_ERROR ("M must be >= N", GSL_EBADLEN);
+    }
+  else if (lb >= M)
+    {
+      GSL_ERROR ("lower bandwidth must be less than M", GSL_EDOM);
+    }
+  else if (ub >= N)
+    {
+      GSL_ERROR ("upper bandwidth must be less than N", GSL_EDOM);
+    }
+  else if (AB->size2 != lb + ub + 1)
+    {
+      GSL_ERROR ("AB must be N-by-(lb+ub+1)", GSL_EBADLEN);
+    }
+  else if (diag->size != N)
+    {
+      GSL_ERROR ("diag must have length N", GSL_EBADLEN);
+    }
+  else if (superdiag->size + 1 != N)
+    {
+      GSL_ERROR ("superdiag must have length N-1", GSL_EBADLEN);
+    }
+  else if (QTB != NULL && QTB->size1 != M)
+    {
+      GSL_ERROR ("QTB must have M rows", GSL_EBADLEN);
+    }
+  else if (PTC != NULL && PTC->size1 != N)
+    {
+      GSL_ERROR ("PTC must have N rows", GSL_EBADLEN);
+    }
+  else if (work->size1 != N || work->size2 != 2 * lb + ub + 3)
+    {
+      GSL_ERROR ("workspace must be N-by-(2*lb+ub+3)", GSL_EBADLEN);
+    }
+  else
+    {
+      /*
+       * working band matrix with lb+1 subdiagonals and qw = lb+ub+1
+       * superdiagonals: element (i,j) is work(j, qw + i - j)
+       */
+      const size_t qw = lb + ub + 1;
+      const size_t kmax = GSL_MIN (N - 1, lb + ub);
+      size_t i, j, k, c;
+      double cs;
+      gsl_complex sn;
+
+      gsl_matrix_complex_set_zero(work);
+
+      for (j = 0; j < N; ++j)
+        {
+          const size_t i0 = (j > ub) ? j - ub : 0;
+          const size_t i1 = GSL_MIN (M - 1, j + lb);
+
+          for (i = i0; i <= i1; ++i)
+            *bband_ptr(work, qw, i, j) = gsl_matrix_complex_get(AB, j, ub + i - j);
+        }
+
+      /* eliminate the subdiagonals */
+      for (j = 0; j < N && lb > 0; ++j)
+        {
+          const size_t c1 = GSL_MIN (N - 1, j + lb + ub);
+
+          for (i = GSL_MIN (M - 1, j + lb); i > j; --i)
+            {
+              gsl_complex * x = bband_ptr(work, qw, i - 1, j);
+              gsl_complex * y = bband_ptr(work, qw, i, j);
+
+              if (GSL_REAL(*y) == 0.0 && GSL_IMAG(*y) == 0.0)
+                continue;
+
+              bband_rowgen(*x, *y, &cs, &sn);
+
+              for (c = j; c <= c1; ++c)
+                bband_rot(cs, sn, bband_ptr(work, qw, i - 1, c), bband_ptr(work, qw, i, c));
+
+              *y = GSL_COMPLEX_ZERO;
+              bband_rot_rows(QTB, i - 1, i, cs, sn);
+            }
+        }
+
+      /* eliminate the superdiagonals k = kmax, ..., 2 */
+      for (k = kmax; k >= 2; --k)
+        {
+          for (i = 0; i + k < N; ++i)
+            {
+              size_t r1 = i;          /* row of the element to annihilate */
+              size_t c2 = i + k;      /* its column */
+
+              {
+                const gsl_complex z = *bband_ptr(work, qw, r1, c2);
+
+                if (GSL_REAL(z) == 0.0 && GSL_IMAG(z) == 0.0)
+                  continue;
+              }
+
+              for (;;)
+                {
+                  const size_t c1 = c2 - 1;
+                  size_t r;
+
+                  /* rotate columns c1, c2 to annihilate (r1,c2); fills (c2,c1) */
+                  bband_colgen(*bband_ptr(work, qw, r1, c1), *bband_ptr(work, qw, r1, c2), &cs, &sn);
+
+                  for (r = r1; r <= c2; ++r)
+                    bband_colrot(cs, sn, bband_ptr(work, qw, r, c1), bband_ptr(work, qw, r, c2));
+
+                  *bband_ptr(work, qw, r1, c2) = GSL_COMPLEX_ZERO;
+                  bband_rot_rows(PTC, c1, c2, cs, sn);
+
+                  /* rotate rows c1, c2 to annihilate (c2,c1); fills (c1,c2+k) */
+                  {
+                    const size_t cend = GSL_MIN (N - 1, c2 + k);
+
+                    bband_rowgen(*bband_ptr(work, qw, c1, c1), *bband_ptr(work, qw, c2, c1), &cs, &sn);
+
+                    for (c = c1; c <= cend; ++c)
+                      bband_rot(cs, sn, bband_ptr(work, qw, c1, c), bband_ptr(work, qw, c2, c));
+
+                    *bband_ptr(work, qw, c2, c1) = GSL_COMPLEX_ZERO;
+                    bband_rot_rows(QTB, c1, c2, cs, sn);
+                  }
+
+                  /* the bulge (c1,c2+k), if it is inside the matrix */
+                  if (c2 + k > N - 1)
+                    break;
+
+                  r1 = c1;
+                  c2 = c2 + k;
+                }
+            }
+        }
+
+      /* make the bidiagonal matrix real: phase factors of the rows and columns */
+      for (i = 0; i < N; ++i)
+        {
+          gsl_complex * d = bband_ptr(work, qw, i, i);
+          double a = gsl_complex_abs(*d);
+
+          if (a > 0.0)
+            {
+              /* row i := conj(phase(d)) * row i */
+              const gsl_complex ph = gsl_complex_conjugate(gsl_complex_div_real(*d, a));
+
+              if (i + 1 < N)
+                {
+                  gsl_complex * e = bband_ptr(work, qw, i, i + 1);
+                  *e = gsl_complex_mul(*e, ph);
+                }
+
+              if (QTB != NULL)
+                {
+                  gsl_vector_complex_view row = gsl_matrix_complex_row(QTB, i);
+                  gsl_vector_complex_scale(&row.vector, ph);
+                }
+            }
+
+          gsl_vector_set(diag, i, a);
+
+          if (i + 1 < N)
+            {
+              gsl_complex * e = bband_ptr(work, qw, i, i + 1);
+
+              a = gsl_complex_abs(*e);
+
+              if (a > 0.0)
+                {
+                  /* column i+1 := conj(phase(e)) * column i+1 */
+                  const gsl_complex ph = gsl_complex_div_real(*e, a);
+                  gsl_complex * d1 = bband_ptr(work, qw, i + 1, i + 1);
+
+                  *d1 = gsl_complex_mul(*d1, gsl_complex_conjugate(ph));
+
+                  if (PTC != NULL)
+                    {
+                      gsl_vector_complex_view row = gsl_matrix_complex_row(PTC, i + 1);
+                      gsl_vector_complex_scale(&row.vector, ph);
+                    }
+                }
+
+              gsl_vector_set(superdiag, i, a);
+            }
+        }
+
+      return GSL_SUCCESS;
+    }
+}
+
 /*********************************************************
  *                 INTERNAL ROUTINES                     *
  *********************************************************/
@@ -289,4 +539,105 @@ bband_check (const gsl_matrix_complex * A, const gsl_matrix_complex * TU, const 
     }
 
   return GSL_SUCCESS;
+}
+
+/* element (i,j) of the working band matrix of gsl_linalg_complex_bidiag_band_decomp() */
+static gsl_complex *
+bband_ptr (gsl_matrix_complex * W, const size_t qw, const size_t i, const size_t j)
+{
+  return gsl_matrix_complex_ptr(W, j, qw + i - j);
+}
+
+/*
+rotation (c,s), c real, which annihilates y:
+
+  [ c s ; -conj(s) c ] [ x ; y ] = [ r ; 0 ]
+*/
+static void
+bband_rowgen (const gsl_complex x, const gsl_complex y, double * c, gsl_complex * s)
+{
+  const double ax = gsl_complex_abs(x);
+  const double ay = gsl_complex_abs(y);
+  const double r = gsl_hypot(ax, ay);
+
+  if (r == 0.0)
+    {
+      *c = 1.0;
+      *s = GSL_COMPLEX_ZERO;
+    }
+  else if (ax == 0.0)
+    {
+      *c = 0.0;
+      *s = gsl_complex_div_real(gsl_complex_conjugate(y), ay);
+    }
+  else
+    {
+      /* s = (x / |x|) conj(y) / r */
+      *c = ax / r;
+      *s = gsl_complex_div_real(gsl_complex_mul(x, gsl_complex_conjugate(y)), ax * r);
+    }
+}
+
+/*
+rotation (c,s) of two columns which annihilates the element b of the second
+one with the element a of the first (bband_colrot()): -s a + c b = 0
+*/
+static void
+bband_colgen (const gsl_complex a, const gsl_complex b, double * c, gsl_complex * s)
+{
+  const double aa = gsl_complex_abs(a);
+  const double ab = gsl_complex_abs(b);
+  const double r = gsl_hypot(aa, ab);
+
+  if (r == 0.0)
+    {
+      *c = 1.0;
+      *s = GSL_COMPLEX_ZERO;
+    }
+  else if (aa == 0.0)
+    {
+      *c = 0.0;
+      *s = gsl_complex_div_real(b, ab);
+    }
+  else
+    {
+      /* s = b conj(a) / (|a| r) */
+      *c = aa / r;
+      *s = gsl_complex_div_real(gsl_complex_mul(b, gsl_complex_conjugate(a)), aa * r);
+    }
+}
+
+/* [ x ; y ] := [ c s ; -conj(s) c ] [ x ; y ] */
+static void
+bband_rot (const double c, const gsl_complex s, gsl_complex * x, gsl_complex * y)
+{
+  const gsl_complex xv = *x, yv = *y;
+
+  *x = gsl_complex_add(gsl_complex_mul_real(xv, c), gsl_complex_mul(s, yv));
+  *y = gsl_complex_sub(gsl_complex_mul_real(yv, c), gsl_complex_mul(gsl_complex_conjugate(s), xv));
+}
+
+/* [ x y ] := [ x y ] [ c -s ; conj(s) c ], x and y elements of two columns */
+static void
+bband_colrot (const double c, const gsl_complex s, gsl_complex * x, gsl_complex * y)
+{
+  const gsl_complex xv = *x, yv = *y;
+
+  *x = gsl_complex_add(gsl_complex_mul_real(xv, c), gsl_complex_mul(gsl_complex_conjugate(s), yv));
+  *y = gsl_complex_sub(gsl_complex_mul_real(yv, c), gsl_complex_mul(s, xv));
+}
+
+/* rows p and q of B := [ c s ; -conj(s) c ] [ row p ; row q ] (B may be NULL) */
+static void
+bband_rot_rows (gsl_matrix_complex * B, const size_t p, const size_t q, const double c,
+                const gsl_complex s)
+{
+  if (B != NULL)
+    {
+      const size_t K = B->size2;
+      size_t j;
+
+      for (j = 0; j < K; ++j)
+        bband_rot(c, s, gsl_matrix_complex_ptr(B, p, j), gsl_matrix_complex_ptr(B, q, j));
+    }
 }

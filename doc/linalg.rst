@@ -2198,6 +2198,41 @@ decompositions on alternating panels of :math:`nb` columns and rows.
    :data:`B`. Additional workspace of size :math:`nb`-by-:math:`K` is
    required in :data:`work`.
 
+.. index:: bidiagonalization, band matrices
+
+.. function:: int gsl_linalg_bidiag_band_decomp (const size_t M, const size_t lb, const size_t ub, const gsl_matrix * AB, gsl_vector * diag, gsl_vector * superdiag, gsl_matrix * QTB, gsl_matrix * PTC, gsl_matrix * work)
+              int gsl_linalg_complex_bidiag_band_decomp (const size_t M, const size_t lb, const size_t ub, const gsl_matrix_complex * AB, gsl_vector * diag, gsl_vector * superdiag, gsl_matrix_complex * QTB, gsl_matrix_complex * PTC, gsl_matrix_complex * work)
+
+   These functions reduce the :math:`M`-by-:math:`N` band matrix :math:`A`,
+   :math:`M \ge N`, with :data:`lb` subdiagonals and :data:`ub`
+   superdiagonals, to real upper bidiagonal form,
+   :math:`A = Q B P^T` (:math:`A = Q B P^{\dagger}`). The matrix is given in
+   :data:`AB` in packed band format (see :ref:`General Banded Format <sec_general-banded>`),
+   of dimension :math:`N`-by-:math:`(lb + ub + 1)`, and is not modified. On
+   output :data:`diag` (of length :math:`N`) and :data:`superdiag` (of
+   length :math:`N-1`) contain the diagonal and superdiagonal of :math:`B`;
+   for a complex matrix they are real and non-negative.
+
+   The orthogonal (unitary) matrices :math:`Q` and :math:`P` are products
+   of plane rotations and are not stored. Instead, if :data:`QTB` is not
+   :code:`NULL`, it is an :math:`M`-by-:math:`K` matrix which is replaced
+   by :math:`Q^T` :data:`QTB`, and if :data:`PTC` is not :code:`NULL`, it
+   is an :math:`N`-by-:math:`K` matrix which is replaced by :math:`P^T`
+   :data:`PTC` (with :math:`Q^{\dagger}` and :math:`P^{\dagger}` in the
+   complex case). Passing identity matrices gives :math:`Q^T` and
+   :math:`P^T` themselves. Additional workspace of size
+   :math:`N`-by-:math:`(2 lb + ub + 3)` is required in :data:`work`.
+
+   The subdiagonals are eliminated first, and then the superdiagonals one
+   at a time from the outermost, each element by a rotation whose fill-in
+   is chased down the band. The cost is :math:`O(N^2 (lb + ub))`, plus
+   :math:`O(N^2 K)` for each of :data:`QTB` and :data:`PTC`.
+
+   Together with :func:`gsl_linalg_bidiag_band_reduce` this gives a
+   bidiagonalization of a dense matrix in two stages: the band matrix from
+   :func:`gsl_linalg_bidiag_band_unpack_B` is passed with :data:`lb` = 0
+   and :data:`ub` = :math:`nb`.
+
 .. index:: Givens rotation
 
 Givens Rotations
