@@ -1,5 +1,7 @@
 * What is new in gsl-2.10:
 
+** gsl_multilarge_linear_tsqr now uses the blocked QR factorizations
+
 ** blocked QR factorizations: gsl_linalg_QR_decomp_r,
    gsl_linalg_complex_QR_decomp_r, gsl_linalg_QR_UR_decomp,
    gsl_linalg_QR_UZ_decomp, gsl_linalg_QR_UU_decomp and

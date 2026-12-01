@@ -67,6 +67,9 @@
 #include <gsl/gsl_multifit.h>
 #include <gsl/gsl_multilarge.h>
 
+/* columns per panel of the blocked QR factorizations (T is TSQR_NB-by-p) */
+#define TSQR_NB 32
+
 typedef struct
 {
   size_t p;             /* number of columns of LS matrix */
@@ -74,7 +77,7 @@ typedef struct
   int init;             /* 1 if initialized, 0 if not */
   int svd;              /* SVD of R factor has been computed */
 
-  gsl_matrix *T;        /* block reflector matrix, p-by-p */
+  gsl_matrix *T;        /* block reflector matrix, min(p,TSQR_NB)-by-p */
   gsl_matrix *R;        /* R factor, p-by-p */
   gsl_vector *QTb;      /* [ (Q^T b)(1:p) ; ||z_2|| ], size (p+1)-by-1 */
   gsl_vector *work;     /* workspace, size p */
@@ -143,7 +146,7 @@ tsqr_alloc(const size_t p)
       GSL_ERROR_NULL("failed to allocate QTb vector", GSL_ENOMEM);
     }
 
-  state->T = gsl_matrix_alloc(p, p);
+  state->T = gsl_matrix_alloc(GSL_MIN(p, TSQR_NB), p);
   if (state->T == NULL)
     {
       tsqr_free(state);
@@ -402,14 +405,32 @@ tsqr_accumulate(gsl_matrix * A, gsl_vector * b, void * vstate)
        *       p
        * V = [ I  ] p
        *     [ V~ ] n
+       *
+       * The factorization is blocked (T is nb-by-p), so Q^T = Q_k^T ... Q_1^T
+       * is applied one panel of nb columns at a time, with V~, T, QTb_{i-1}
+       * and w restricted to the panel
        */
-      gsl_vector_memcpy(state->work, &QTb0.vector);
-      gsl_blas_dgemv(CblasTrans, 1.0, A, b, 1.0, state->work);                     /* w := w + V~^T b */
-      gsl_blas_dtrmv(CblasUpper, CblasTrans, CblasNonUnit, state->T, state->work); /* w := T^T w */
-      gsl_vector_sub(&QTb0.vector, state->work);                                   /* QTb := QTb - w */
+      {
+        const size_t nb = state->T->size1;
+        size_t j;
+
+        for (j = 0; j < p; j += nb)
+          {
+            const size_t pj = GSL_MIN(nb, p - j);
+            gsl_matrix_view Vj = gsl_matrix_submatrix(A, 0, j, n, pj);
+            gsl_matrix_view Tj = gsl_matrix_submatrix(state->T, 0, j, pj, pj);
+            gsl_vector_view QTbj = gsl_vector_subvector(&QTb0.vector, j, pj);
+            gsl_vector_view w = gsl_vector_subvector(state->work, 0, pj);
+
+            gsl_vector_memcpy(&w.vector, &QTbj.vector);
+            gsl_blas_dgemv(CblasTrans, 1.0, &Vj.matrix, b, 1.0, &w.vector);                 /* w := w + V~^T b */
+            gsl_blas_dtrmv(CblasUpper, CblasTrans, CblasNonUnit, &Tj.matrix, &w.vector);    /* w := T^T w */
+            gsl_vector_sub(&QTbj.vector, &w.vector);                                        /* QTb := QTb - w */
+            gsl_blas_dgemv(CblasNoTrans, -1.0, &Vj.matrix, &w.vector, 1.0, b);              /* b := b - V~ w */
+          }
+      }
 
       /* update residual norm */
-      gsl_blas_dgemv(CblasNoTrans, -1.0, A, state->work, 1.0, b);                  /* b := b - V~ w */
       *norm_z2 = gsl_hypot(*norm_z2, gsl_blas_dnrm2(b));
 
       state->nrows += n;

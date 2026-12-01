@@ -687,8 +687,8 @@ main (void)
   {
     const double tol1 = 1.0e-8;
     const double tol2 = 1.0e-11;
-    const size_t n_vals[] = { 200, 356, 501 };
-    const size_t p_vals[] = { 10, 21, 34 };
+    const size_t n_vals[] = { 200, 356, 501, 400 };
+    const size_t p_vals[] = { 10, 21, 34, 70 }; /* p > 32: TSQR's blocked QR has several panels */
     const size_t rows_per_block[] = { 1, 3, 50 }; /* include blocks with fewer than p rows */
     size_t i, j;
 
