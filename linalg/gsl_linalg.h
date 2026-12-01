@@ -208,6 +208,9 @@ int gsl_linalg_SV_leverage(const gsl_matrix *U, gsl_vector *h);
 
 int gsl_linalg_SV_decomp2 (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_matrix * work);
 
+int gsl_linalg_complex_SV_decomp (gsl_matrix_complex * A, gsl_matrix_complex * V, gsl_vector * S,
+                                  gsl_matrix_complex * work);
+
 int gsl_linalg_SV_values (gsl_matrix * A, gsl_matrix * B, gsl_matrix * C, gsl_vector * S, gsl_matrix * work);
 
 int gsl_linalg_complex_SV_values (gsl_matrix_complex * A, gsl_matrix_complex * B, gsl_matrix_complex * C,
@@ -589,6 +592,9 @@ int gsl_linalg_LQ_matQT_r (const gsl_matrix * LQ, const gsl_matrix * T, gsl_matr
 /* complex recursive and blocked LQ decomposition */
 
 int gsl_linalg_complex_LQ_decomp_r (gsl_matrix_complex * A, gsl_matrix_complex * T);
+
+int gsl_linalg_complex_LQ_T (const gsl_matrix_complex * LQ, const gsl_vector_complex * tau,
+                             gsl_matrix_complex * T);
 
 int gsl_linalg_complex_LQ_lssolve_r (const gsl_matrix_complex * LQ, const gsl_matrix_complex * T, const gsl_vector_complex * b,
                                      gsl_vector_complex * x, gsl_vector_complex * work);
@@ -980,6 +986,12 @@ int gsl_linalg_bidiag_unpack2 (gsl_matrix * A,
 int gsl_linalg_bidiag_unpack_B (const gsl_matrix * A, 
                                 gsl_vector * diag, 
                                 gsl_vector * superdiag);
+
+int gsl_linalg_complex_bidiag_decomp (gsl_matrix_complex * A, gsl_vector_complex * tau_U,
+                                      gsl_vector_complex * tau_V);
+
+int gsl_linalg_complex_bidiag_unpack_B (const gsl_matrix_complex * A, gsl_vector * diag,
+                                        gsl_vector * superdiag);
 
 /* reduction to band form (first stage of a two-stage bidiagonalization) */
 

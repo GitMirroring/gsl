@@ -1,6 +1,8 @@
 * What is new in gsl-2.10:
 
-** gsl_linalg_SV_decomp is now faster for larger matrices
+** new complex SVD gsl_linalg_complex_SV_decomp
+
+** rewrote gsl_linalg_SV_decomp to be faster
 
 ** add Level 3 BLAS matrix bidiagonalization to linalg module
 

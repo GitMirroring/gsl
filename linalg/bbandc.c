@@ -675,20 +675,30 @@ bband_colgen (const gsl_complex a, const gsl_complex b, double * c, gsl_complex 
 static void
 bband_rot (const double c, const gsl_complex s, gsl_complex * x, gsl_complex * y)
 {
-  const gsl_complex xv = *x, yv = *y;
+  const double sr = GSL_REAL(s), si = GSL_IMAG(s);
+  const double xr = GSL_REAL(*x), xi = GSL_IMAG(*x);
+  const double yr = GSL_REAL(*y), yi = GSL_IMAG(*y);
 
-  *x = gsl_complex_add(gsl_complex_mul_real(xv, c), gsl_complex_mul(s, yv));
-  *y = gsl_complex_sub(gsl_complex_mul_real(yv, c), gsl_complex_mul(gsl_complex_conjugate(s), xv));
+  /* x := c x + s y */
+  GSL_SET_COMPLEX(x, c * xr + (sr * yr - si * yi), c * xi + (sr * yi + si * yr));
+
+  /* y := c y - conj(s) x */
+  GSL_SET_COMPLEX(y, c * yr - (sr * xr + si * xi), c * yi - (sr * xi - si * xr));
 }
 
 /* [ x y ] := [ x y ] [ c -s ; conj(s) c ], x and y elements of two columns */
 static void
 bband_colrot (const double c, const gsl_complex s, gsl_complex * x, gsl_complex * y)
 {
-  const gsl_complex xv = *x, yv = *y;
+  const double sr = GSL_REAL(s), si = GSL_IMAG(s);
+  const double xr = GSL_REAL(*x), xi = GSL_IMAG(*x);
+  const double yr = GSL_REAL(*y), yi = GSL_IMAG(*y);
 
-  *x = gsl_complex_add(gsl_complex_mul_real(xv, c), gsl_complex_mul(gsl_complex_conjugate(s), yv));
-  *y = gsl_complex_sub(gsl_complex_mul_real(yv, c), gsl_complex_mul(s, xv));
+  /* x := c x + conj(s) y */
+  GSL_SET_COMPLEX(x, c * xr + (sr * yr + si * yi), c * xi + (sr * yi - si * yr));
+
+  /* y := c y - s x */
+  GSL_SET_COMPLEX(y, c * yr - (sr * xr - si * xi), c * yi - (sr * xi + si * xr));
 }
 
 /* rows p and q of B := [ c s ; -conj(s) c ] [ row p ; row q ] (B may be NULL) */

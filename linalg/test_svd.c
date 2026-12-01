@@ -647,8 +647,13 @@ test_SVc_values_eps(const gsl_matrix_complex * A, const size_t nb, const double 
         }
     }
 
-  s += gsl_linalg_SV_decomp(R, RV, RS, rwork);
-  S0 = gsl_vector_get(RS, 0);
+  /* for large matrices the real decomposition is not computed, and S is
+     verified by U^H A = S V^H and the tests of gsl_linalg_complex_SV_decomp() */
+  if (N <= 100)
+    {
+      s += gsl_linalg_SV_decomp(R, RV, RS, rwork);
+      S0 = gsl_vector_get(RS, 0);
+    }
 
   gsl_matrix_complex_memcpy(A1, A);
   gsl_matrix_complex_memcpy(B, A);
@@ -659,10 +664,17 @@ test_SVc_values_eps(const gsl_matrix_complex * A, const size_t nb, const double 
   gsl_matrix_complex_memcpy(A1, A);
   s += gsl_linalg_complex_SV_values(A1, NULL, NULL, S2, wm);
 
+  if (N > 100)
+    S0 = gsl_vector_get(S, 0);
+
   for (i = 0; i < N; ++i)
     {
-      gsl_test_abs(gsl_vector_get(S, i), gsl_vector_get(RS, 2 * i), eps * GSL_MAX(S0, 1.0), "%s S[%lu]", desc, (unsigned long) i);
-      gsl_test_abs(gsl_vector_get(S, i), gsl_vector_get(RS, 2 * i + 1), eps * GSL_MAX(S0, 1.0), "%s S[%lu] (pair)", desc, (unsigned long) i);
+      if (N <= 100)
+        {
+          gsl_test_abs(gsl_vector_get(S, i), gsl_vector_get(RS, 2 * i), eps * GSL_MAX(S0, 1.0), "%s S[%lu]", desc, (unsigned long) i);
+          gsl_test_abs(gsl_vector_get(S, i), gsl_vector_get(RS, 2 * i + 1), eps * GSL_MAX(S0, 1.0), "%s S[%lu] (pair)", desc, (unsigned long) i);
+        }
+
       gsl_test_abs(gsl_vector_get(S2, i), gsl_vector_get(S, i), eps * GSL_MAX(S0, 1.0), "%s S[%lu] no B, C", desc, (unsigned long) i);
     }
 
@@ -691,6 +703,93 @@ test_SVc_values_eps(const gsl_matrix_complex * A, const size_t nb, const double 
   gsl_matrix_free(RV);
   gsl_vector_free(RS);
   gsl_vector_free(rwork);
+
+  return s;
+}
+
+/*
+ * gsl_linalg_complex_SV_values() for a matrix large enough for the
+ * two-stage bidiagonalization, against gsl_linalg_complex_SV_decomp(). The
+ * rows of U^H B and V^H C are determined up to a common phase factor of
+ * u_i and v_i, so their absolute values and the products
+ * conj((U^H B)(i,0)) (V^H C)(i,0) are compared
+ */
+static int
+test_SVc_values_large(const size_t M, const size_t N, const size_t nb, gsl_rng * r)
+{
+  int s = 0;
+  const size_t K = 2;
+  const double eps = 1.0e4 * M * GSL_DBL_EPSILON;
+  gsl_matrix_complex * A = gsl_matrix_complex_alloc(M, N);
+  gsl_matrix_complex * A1 = gsl_matrix_complex_alloc(M, N);
+  gsl_matrix_complex * U = gsl_matrix_complex_alloc(M, N);
+  gsl_matrix_complex * V = gsl_matrix_complex_alloc(N, N);
+  gsl_matrix_complex * B = gsl_matrix_complex_alloc(M, K);
+  gsl_matrix_complex * C = gsl_matrix_complex_alloc(N, K);
+  gsl_matrix_complex * B1 = gsl_matrix_complex_alloc(M, K);
+  gsl_matrix_complex * C1 = gsl_matrix_complex_alloc(N, K);
+  gsl_matrix_complex * UHB = gsl_matrix_complex_alloc(N, K);
+  gsl_matrix_complex * VHC = gsl_matrix_complex_alloc(N, K);
+  gsl_matrix_complex * wv = gsl_matrix_complex_alloc(nb, 2 * N + GSL_MAX(2 * N, M));
+  gsl_matrix_complex * wd = gsl_matrix_complex_alloc(32, 2 * M + 4 * N);
+  gsl_vector * S = gsl_vector_alloc(N);
+  gsl_vector * S1 = gsl_vector_alloc(N);
+  size_t i, j;
+
+  create_random_complex_matrix(A, r);
+  create_random_complex_matrix(B, r);
+  create_random_complex_matrix(C, r);
+
+  gsl_matrix_complex_memcpy(U, A);
+  s += gsl_linalg_complex_SV_decomp(U, V, S, wd);
+  gsl_blas_zgemm(CblasConjTrans, CblasNoTrans, GSL_COMPLEX_ONE, U, B, GSL_COMPLEX_ZERO, UHB);
+  gsl_blas_zgemm(CblasConjTrans, CblasNoTrans, GSL_COMPLEX_ONE, V, C, GSL_COMPLEX_ZERO, VHC);
+
+  gsl_matrix_complex_memcpy(A1, A);
+  gsl_matrix_complex_memcpy(B1, B);
+  gsl_matrix_complex_memcpy(C1, C);
+  s += gsl_linalg_complex_SV_values(A1, B1, C1, S1, wv);
+
+  for (i = 0; i < N; ++i)
+    {
+      const gsl_complex p1 = gsl_complex_mul(gsl_complex_conjugate(gsl_matrix_complex_get(B1, i, 0)),
+                                             gsl_matrix_complex_get(C1, i, 0));
+      const gsl_complex p0 = gsl_complex_mul(gsl_complex_conjugate(gsl_matrix_complex_get(UHB, i, 0)),
+                                             gsl_matrix_complex_get(VHC, i, 0));
+
+      gsl_test_abs(gsl_vector_get(S1, i), gsl_vector_get(S, i), eps * gsl_vector_get(S, 0),
+                   "complex SV_values two-stage (%lu,%lu) S[%lu]", (unsigned long) M, (unsigned long) N, (unsigned long) i);
+
+      for (j = 0; j < K; ++j)
+        {
+          gsl_test_abs(gsl_complex_abs(gsl_matrix_complex_get(B1, i, j)), gsl_complex_abs(gsl_matrix_complex_get(UHB, i, j)), eps,
+                       "complex SV_values two-stage (%lu,%lu) |U^H B|(%lu,%lu)", (unsigned long) M, (unsigned long) N,
+                       (unsigned long) i, (unsigned long) j);
+          gsl_test_abs(gsl_complex_abs(gsl_matrix_complex_get(C1, i, j)), gsl_complex_abs(gsl_matrix_complex_get(VHC, i, j)), eps,
+                       "complex SV_values two-stage (%lu,%lu) |V^H C|(%lu,%lu)", (unsigned long) M, (unsigned long) N,
+                       (unsigned long) i, (unsigned long) j);
+        }
+
+      gsl_test_abs(GSL_REAL(p1), GSL_REAL(p0), eps, "complex SV_values two-stage (%lu,%lu) phase of row %lu (re)",
+                   (unsigned long) M, (unsigned long) N, (unsigned long) i);
+      gsl_test_abs(GSL_IMAG(p1), GSL_IMAG(p0), eps, "complex SV_values two-stage (%lu,%lu) phase of row %lu (im)",
+                   (unsigned long) M, (unsigned long) N, (unsigned long) i);
+    }
+
+  gsl_matrix_complex_free(A);
+  gsl_matrix_complex_free(A1);
+  gsl_matrix_complex_free(U);
+  gsl_matrix_complex_free(V);
+  gsl_matrix_complex_free(B);
+  gsl_matrix_complex_free(C);
+  gsl_matrix_complex_free(B1);
+  gsl_matrix_complex_free(C1);
+  gsl_matrix_complex_free(UHB);
+  gsl_matrix_complex_free(VHC);
+  gsl_matrix_complex_free(wv);
+  gsl_matrix_complex_free(wd);
+  gsl_vector_free(S);
+  gsl_vector_free(S1);
 
   return s;
 }
@@ -734,6 +833,10 @@ test_SVc_values(gsl_rng * r)
           gsl_matrix_complex_free(A);
         }
     }
+
+  /* matrices large enough for the two-stage bidiagonalization */
+  s += test_SVc_values_large(650, 650, 16, r);
+  s += test_SVc_values_large(690, 645, 5, r);
 
   return s;
 }
@@ -872,6 +975,154 @@ test_SV_decomp2(gsl_rng * r)
       s += test_SV_decomp2_eps(A, 5, eps, "zero matrix");
 
       gsl_matrix_free(A);
+    }
+
+  return s;
+}
+
+/*
+ * gsl_linalg_complex_SV_decomp() with panels of nb Householder
+ * transformations: U^H U = I, V^H V = I, U S V^H = A, and the singular values,
+ * decreasing and non-negative, are those of gsl_linalg_complex_SV_values()
+ */
+static int
+test_SVc_decomp_eps(const gsl_matrix_complex * A, const size_t nb, const double eps, const char * what)
+{
+  int s = 0;
+  const size_t M = A->size1;
+  const size_t N = A->size2;
+  const size_t K = GSL_MIN(M, N);
+  gsl_matrix_complex * U = gsl_matrix_complex_alloc(M, N);
+  gsl_matrix_complex * V = gsl_matrix_complex_alloc(N, N);
+  gsl_vector * S = gsl_vector_alloc(N);
+  gsl_matrix_complex * work = gsl_matrix_complex_alloc(nb, 2 * GSL_MAX(M, N) + 4 * GSL_MIN(M, N));
+  gsl_matrix_complex * US = gsl_matrix_complex_alloc(M, N);
+  gsl_matrix_complex * A1 = gsl_matrix_complex_alloc(M, N);
+  gsl_matrix_complex * UU = gsl_matrix_complex_alloc(K, K);
+  gsl_matrix_complex * IK = gsl_matrix_complex_alloc(K, K);
+  gsl_matrix_complex * VV = gsl_matrix_complex_alloc(N, N);
+  gsl_matrix_complex * IN = gsl_matrix_complex_alloc(N, N);
+  gsl_matrix_complex_view U1 = gsl_matrix_complex_submatrix(U, 0, 0, M, K);
+  char desc[128];
+  size_t i;
+
+  sprintf(desc, "complex SV_decomp %s (%lu,%lu) nb=%lu", what, (unsigned long) M, (unsigned long) N,
+          (unsigned long) nb);
+
+  gsl_matrix_complex_memcpy(U, A);
+
+  s += gsl_linalg_complex_SV_decomp(U, V, S, work);
+
+  for (i = 0; i < N; ++i)
+    {
+      const double Si = gsl_vector_get(S, i);
+
+      gsl_test(!(Si >= 0.0) || (i > 0 && Si > gsl_vector_get(S, i - 1)), "%s S[%lu] = %g ordered", desc, (unsigned long) i, Si);
+    }
+
+  /* singular values, against the routine which does not compute the vectors */
+  {
+    const size_t Mt = GSL_MAX(M, N);
+    gsl_matrix_complex * At = gsl_matrix_complex_alloc(Mt, K);
+    gsl_vector * S2 = gsl_vector_alloc(K);
+    gsl_matrix_complex * w2 = gsl_matrix_complex_alloc(4, 2 * K + GSL_MAX(2 * K, Mt));
+
+    if (M >= N)
+      gsl_matrix_complex_memcpy(At, A);
+    else
+      gsl_matrix_complex_conjtrans_memcpy(At, A);
+
+    s += gsl_linalg_complex_SV_values(At, NULL, NULL, S2, w2);
+
+    for (i = 0; i < K; ++i)
+      gsl_test_abs(gsl_vector_get(S, i), gsl_vector_get(S2, i), eps * GSL_MAX(gsl_vector_get(S2, 0), 1.0),
+                   "%s S[%lu]", desc, (unsigned long) i);
+
+    for (i = K; i < N; ++i)
+      gsl_test_abs(gsl_vector_get(S, i), 0.0, 0.0, "%s S[%lu] = 0", desc, (unsigned long) i);
+
+    gsl_matrix_complex_free(At);
+    gsl_vector_free(S2);
+    gsl_matrix_complex_free(w2);
+  }
+
+  gsl_matrix_complex_set_identity(IK);
+  gsl_matrix_complex_set_identity(IN);
+
+  if (gsl_vector_get(S, K - 1) > 1.0e-8 * gsl_vector_get(S, 0))
+    {
+      gsl_blas_zgemm(CblasConjTrans, CblasNoTrans, GSL_COMPLEX_ONE, &U1.matrix, &U1.matrix, GSL_COMPLEX_ZERO, UU);
+      s += test_matrix_normwise_complex(UU, IK, eps, desc, " U^H U");
+    }
+
+  gsl_blas_zgemm(CblasConjTrans, CblasNoTrans, GSL_COMPLEX_ONE, V, V, GSL_COMPLEX_ZERO, VV);
+  s += test_matrix_normwise_complex(VV, IN, eps, desc, " V^H V");
+
+  gsl_matrix_complex_memcpy(US, U);
+  for (i = 0; i < N; ++i)
+    {
+      gsl_vector_complex_view c = gsl_matrix_complex_column(US, i);
+      gsl_blas_zdscal(gsl_vector_get(S, i), &c.vector);
+    }
+
+  gsl_blas_zgemm(CblasNoTrans, CblasConjTrans, GSL_COMPLEX_ONE, US, V, GSL_COMPLEX_ZERO, A1);
+
+  if (gsl_vector_get(S, 0) > 0.0)
+    s += test_matrix_normwise_complex(A1, A, eps, desc, " U S V^H");
+
+  gsl_matrix_complex_free(U);
+  gsl_matrix_complex_free(V);
+  gsl_vector_free(S);
+  gsl_matrix_complex_free(work);
+  gsl_matrix_complex_free(US);
+  gsl_matrix_complex_free(A1);
+  gsl_matrix_complex_free(UU);
+  gsl_matrix_complex_free(IK);
+  gsl_matrix_complex_free(VV);
+  gsl_matrix_complex_free(IN);
+
+  return s;
+}
+
+static int
+test_SVc_decomp(gsl_rng * r)
+{
+  int s = 0;
+  const size_t Ms[] = { 1, 2, 3, 5, 9, 20, 47, 48, 53, 70, 96, 64, 40, 3, 1, 110 };
+  const size_t Ns[] = { 1, 2, 2, 5, 4, 20, 47, 48, 49, 66, 96, 90, 70, 7, 4, 110 };
+  const size_t nbs[] = { 1, 3, 7, 32, 200 };
+  size_t k, l, i;
+
+  for (k = 0; k < sizeof(Ms) / sizeof(Ms[0]); ++k)
+    {
+      const size_t M = Ms[k], N = Ns[k];
+      const double eps = 1.0e3 * GSL_MAX(M, N) * GSL_DBL_EPSILON;
+      gsl_matrix_complex * A = gsl_matrix_complex_alloc(M, N);
+
+      for (l = 0; l < sizeof(nbs) / sizeof(nbs[0]); ++l)
+        {
+          create_random_complex_matrix(A, r);
+          s += test_SVc_decomp_eps(A, nbs[l], eps, "random");
+
+          /* rank deficient: last column = sum of the first two */
+          if (N > 2 && M > 2)
+            {
+              for (i = 0; i < M; ++i)
+                gsl_matrix_complex_set(A, i, N - 1, gsl_complex_add(gsl_matrix_complex_get(A, i, 0),
+                                                                    gsl_matrix_complex_get(A, i, 1)));
+
+              s += test_SVc_decomp_eps(A, nbs[l], eps, "rank deficient");
+            }
+        }
+
+      create_random_complex_matrix(A, r);
+      gsl_matrix_complex_scale(A, gsl_complex_rect(1.0e-130, 0.0));
+      s += test_SVc_decomp_eps(A, 5, eps, "scaled");
+
+      gsl_matrix_complex_set_zero(A);
+      s += test_SVc_decomp_eps(A, 5, eps, "zero matrix");
+
+      gsl_matrix_complex_free(A);
     }
 
   return s;

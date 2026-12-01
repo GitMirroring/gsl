@@ -1153,12 +1153,14 @@ of :data:`A` above the diagonal, and an upper triangular matrix :math:`T`:
    larger matrices. The functions below accept either form.
 
 .. function:: int gsl_linalg_LQ_T (const gsl_matrix * LQ, const gsl_vector * tau, gsl_matrix * T)
+              int gsl_linalg_complex_LQ_T (const gsl_matrix_complex * LQ, const gsl_vector_complex * tau, gsl_matrix_complex * T)
 
-   This function computes the matrix :data:`T` of the block reflector for
-   a decomposition (:data:`LQ`, :data:`tau`) computed by
-   :func:`gsl_linalg_LQ_decomp`, :math:`M \le N`, so that it can be used
-   with the functions below. :data:`T` is :math:`nb`-by-:math:`M` with
-   :math:`1 \le nb \le M`.
+   These functions compute the matrix :data:`T` of the block reflector from
+   the Householder vectors and scalars (:data:`LQ`, :data:`tau`) of an
+   :math:`LQ` decomposition with :math:`M \le N`, so that it can be used
+   with the functions below. For real matrices the decomposition is that
+   of :func:`gsl_linalg_LQ_decomp`. :data:`T` is :math:`nb`-by-:math:`M`
+   with :math:`1 \le nb \le M`.
 
 .. function:: int gsl_linalg_LQ_lssolve_r (const gsl_matrix * LQ, const gsl_matrix * T, const gsl_vector * b, gsl_vector * x, gsl_vector * work)
               int gsl_linalg_complex_LQ_lssolve_r (const gsl_matrix_complex * LQ, const gsl_matrix_complex * T, const gsl_vector_complex * b, gsl_vector_complex * x, gsl_vector_complex * work)
@@ -1513,6 +1515,27 @@ solution of an underdetermined system.
    for example when many matrices of the same size are decomposed, or to
    choose :math:`nb`.
 
+.. function:: int gsl_linalg_complex_SV_decomp (gsl_matrix_complex * A, gsl_matrix_complex * V, gsl_vector * S, gsl_matrix_complex * work)
+
+   This function factorizes the complex :math:`M`-by-:math:`N` matrix
+   :data:`A` into the singular value decomposition
+   :math:`A = U S V^{\dagger}`, with the conventions of
+   :func:`gsl_linalg_SV_decomp`: on output :data:`A` is replaced by
+   :math:`U`, the unitary matrix :math:`V` (not :math:`V^{\dagger}`) is
+   stored in :data:`V`, and the real, non-negative singular values are
+   stored in decreasing order in :data:`S`. Matrices with :math:`M < N`
+   are handled as by :func:`gsl_linalg_SV_decomp`.
+
+   The workspace :data:`work` is a complex matrix of dimension
+   :math:`nb`-by-:math:`L`, :math:`L \ge 2 \max(M,N) + 4 \min(M,N)`, as
+   for :func:`gsl_linalg_SV_decomp2`: :math:`nb \ge 1` is the number of
+   Householder transformations which are applied together, and 32 is a
+   suitable value.
+
+   The matrix is reduced to real bidiagonal form by unitary
+   transformations, so that the iteration on the bidiagonal matrix is the
+   same as for real matrices.
+
 .. function:: int gsl_linalg_SV_decomp_mod (gsl_matrix * A, gsl_matrix * X, gsl_matrix * V, gsl_vector * S, gsl_vector * work)
 
    This function computes the SVD using the modified Golub-Reinsch
@@ -1552,9 +1575,9 @@ solution of an underdetermined system.
    :math:`V^T` itself. The rows of both are determined up to the sign
    (phase factor) of each pair of singular vectors.
 
-   For larger matrices (:math:`N \ge 500` in the real case, and always in
-   the complex case) the matrix is reduced to bidiagonal form in two
-   stages, :func:`gsl_linalg_bidiag_band_reduce` and
+   For larger matrices (:math:`N \ge 500` in the real case and
+   :math:`N \ge 640` in the complex case) the matrix is reduced to
+   bidiagonal form in two stages, :func:`gsl_linalg_bidiag_band_reduce` and
    :func:`gsl_linalg_bidiag_band_decomp`, of which the first uses Level 3
    BLAS. The transformations of both stages and the rotations of the
    iteration on the bidiagonal matrix are applied to :data:`B` and :data:`C`
@@ -2195,6 +2218,26 @@ and the size of :data:`V` is :math:`N`-by-:math:`N`.
    This function unpacks the diagonal and superdiagonal of the bidiagonal
    decomposition of :data:`A` from :func:`gsl_linalg_bidiag_decomp`, into
    the diagonal vector :data:`diag` and superdiagonal vector :data:`superdiag`.
+
+.. function:: int gsl_linalg_complex_bidiag_decomp (gsl_matrix_complex * A, gsl_vector_complex * tau_U, gsl_vector_complex * tau_V)
+
+   This function factorizes the complex :math:`M`-by-:math:`N` matrix
+   :data:`A`, :math:`M \ge N`, into the form :math:`U B V^{\dagger}` with
+   unitary :math:`U` and :math:`V` and a real upper bidiagonal matrix
+   :math:`B`. On output the diagonal and superdiagonal of :data:`A` contain
+   those of :math:`B`. The Householder vectors of :math:`U` are stored
+   below the diagonal, as by :func:`gsl_linalg_complex_QR_decomp`, and
+   those of :math:`V` in the rows above the superdiagonal, in the form used
+   by :func:`gsl_linalg_complex_LQ_decomp_r`; their scalars are stored in
+   :data:`tau_U` (of length :math:`N`) and :data:`tau_V` (of length
+   :math:`N-1`).
+
+.. function:: int gsl_linalg_complex_bidiag_unpack_B (const gsl_matrix_complex * A, gsl_vector * diag, gsl_vector * superdiag)
+
+   This function copies the diagonal and superdiagonal of the real
+   bidiagonal matrix of a decomposition computed by
+   :func:`gsl_linalg_complex_bidiag_decomp` into the real vectors
+   :data:`diag` and :data:`superdiag`.
 
 .. index:: band reduction
 

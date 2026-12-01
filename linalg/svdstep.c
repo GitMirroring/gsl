@@ -172,6 +172,12 @@ create_schur (double d0, double f0, double d1, double * c, double * s)
  * the columns of U and V, and to the rows of C and D (C <= G^T C for each
  * rotation U <= U G, and D <= G^T D for each rotation V <= V G). Each of
  * U, V, C and D may be NULL, in which case it is not updated.
+ *
+ * U and V may be complex matrices, passed as real matrices of twice the
+ * number of columns (real and imaginary parts alternating): es is the
+ * number of real elements per element, 1 or 2, and column p of the matrix
+ * consists of the real columns es*p, ..., es*p + es - 1. The rotations are
+ * real, and are applied to the real and imaginary parts separately.
  */
 
 static void
@@ -192,6 +198,42 @@ svd_rot_rows (gsl_matrix * C, const size_t p, const size_t q, const double c, co
     }
 }
 
+/* rotate the columns p and q of U: U <= U G */
+static void
+svd_rot_col2 (gsl_matrix * U, const size_t es, const size_t p, const size_t q, const double c, const double s)
+{
+  if (U != NULL)
+    {
+      const size_t M = U->size1;
+      size_t i, e;
+
+      for (i = 0; i < M; i++)
+        {
+          for (e = 0; e < es; e++)
+            {
+              const double Uip = gsl_matrix_get (U, i, es * p + e);
+              const double Uiq = gsl_matrix_get (U, i, es * q + e);
+
+              gsl_matrix_set (U, i, es * p + e, c * Uip - s * Uiq);
+              gsl_matrix_set (U, i, es * q + e, s * Uip + c * Uiq);
+            }
+        }
+    }
+}
+
+/* swap the columns p and q of U */
+static void
+svd_swap_col2 (gsl_matrix * U, const size_t es, const size_t p, const size_t q)
+{
+  if (U != NULL)
+    {
+      size_t e;
+
+      for (e = 0; e < es; e++)
+        gsl_matrix_swap_columns (U, es * p + e, es * q + e);
+    }
+}
+
 /*
  * number of consecutive rotations of a QR step which are stored and then
  * applied together to the columns of U and V (svd_rot_cols())
@@ -205,77 +247,113 @@ svd_rot_rows (gsl_matrix * C, const size_t p, const size_t q, const double c, co
  * the next one; the elements of a row are adjacent in memory, while those
  * of a column are a row apart. The result is the same, to the last bit,
  * as that of applying one rotation at a time to two whole columns.
+ *
+ * The rotations of one row (of its real or imaginary parts) form a chain
+ * of dependent operations; four independent chains are computed in the
+ * time of one: four rows at a time for es = 1, and the real and imaginary
+ * parts of two rows for es = 2.
  */
 static void
-svd_rot_cols (gsl_matrix * U, const size_t k0, const size_t n, const double * c, const double * s)
+svd_rot_cols (gsl_matrix * U, const size_t es, const size_t k0, const size_t n, const double * c,
+              const double * s)
 {
   if (U != NULL)
     {
       const size_t M = U->size1;
       const size_t tda = U->tda;
-      size_t i = 0, j;
+      size_t i = 0, j, e;
 
-      /*
-       * four rows at a time: the rotations of one row form a chain of
-       * dependent operations, and four independent chains are computed
-       * in the time of one
-       */
-      for (; i + 4 <= M; i += 4)
+      if (es == 1)
         {
-          double * r0 = U->data + i * tda + k0;
-          double * r1 = r0 + tda;
-          double * r2 = r1 + tda;
-          double * r3 = r2 + tda;
-          double u0 = r0[0], u1 = r1[0], u2 = r2[0], u3 = r3[0];
-
-          for (j = 0; j < n; j++)
+          for (; i + 4 <= M; i += 4)
             {
-              const double cj = c[j], sj = s[j];
-              const double q0 = r0[j + 1], q1 = r1[j + 1], q2 = r2[j + 1], q3 = r3[j + 1];
+              double * r0 = U->data + i * tda + k0;
+              double * r1 = r0 + tda;
+              double * r2 = r1 + tda;
+              double * r3 = r2 + tda;
+              double u0 = r0[0], u1 = r1[0], u2 = r2[0], u3 = r3[0];
 
-              r0[j] = cj * u0 - sj * q0;
-              r1[j] = cj * u1 - sj * q1;
-              r2[j] = cj * u2 - sj * q2;
-              r3[j] = cj * u3 - sj * q3;
+              for (j = 0; j < n; j++)
+                {
+                  const double cj = c[j], sj = s[j];
+                  const double q0 = r0[j + 1], q1 = r1[j + 1], q2 = r2[j + 1], q3 = r3[j + 1];
 
-              u0 = sj * u0 + cj * q0;
-              u1 = sj * u1 + cj * q1;
-              u2 = sj * u2 + cj * q2;
-              u3 = sj * u3 + cj * q3;
+                  r0[j] = cj * u0 - sj * q0;
+                  r1[j] = cj * u1 - sj * q1;
+                  r2[j] = cj * u2 - sj * q2;
+                  r3[j] = cj * u3 - sj * q3;
+
+                  u0 = sj * u0 + cj * q0;
+                  u1 = sj * u1 + cj * q1;
+                  u2 = sj * u2 + cj * q2;
+                  u3 = sj * u3 + cj * q3;
+                }
+
+              r0[n] = u0;
+              r1[n] = u1;
+              r2[n] = u2;
+              r3[n] = u3;
             }
+        }
+      else if (es == 2)
+        {
+          for (; i + 2 <= M; i += 2)
+            {
+              double * r0 = U->data + i * tda + 2 * k0;
+              double * r1 = r0 + tda;
+              double u0 = r0[0], v0 = r0[1], u1 = r1[0], v1 = r1[1];
 
-          r0[n] = u0;
-          r1[n] = u1;
-          r2[n] = u2;
-          r3[n] = u3;
+              for (j = 0; j < n; j++)
+                {
+                  const double cj = c[j], sj = s[j];
+                  const double p0 = r0[2 * j + 2], q0 = r0[2 * j + 3];
+                  const double p1 = r1[2 * j + 2], q1 = r1[2 * j + 3];
+
+                  r0[2 * j] = cj * u0 - sj * p0;
+                  r0[2 * j + 1] = cj * v0 - sj * q0;
+                  r1[2 * j] = cj * u1 - sj * p1;
+                  r1[2 * j + 1] = cj * v1 - sj * q1;
+
+                  u0 = sj * u0 + cj * p0;
+                  v0 = sj * v0 + cj * q0;
+                  u1 = sj * u1 + cj * p1;
+                  v1 = sj * v1 + cj * q1;
+                }
+
+              r0[2 * n] = u0;
+              r0[2 * n + 1] = v0;
+              r1[2 * n] = u1;
+              r1[2 * n + 1] = v1;
+            }
         }
 
+      /* remaining rows, one chain at a time */
       for (; i < M; i++)
         {
-          double * row = U->data + i * tda + k0;
-          double up = row[0];
-
-          for (j = 0; j < n; j++)
+          for (e = 0; e < es; e++)
             {
-              const double uq = row[j + 1];
+              double * row = U->data + i * tda + es * k0 + e;
+              double up = row[0];
 
-              row[j] = c[j] * up - s[j] * uq;
-              up = s[j] * up + c[j] * uq;
+              for (j = 0; j < n; j++)
+                {
+                  const double uq = row[es * (j + 1)];
+
+                  row[es * j] = c[j] * up - s[j] * uq;
+                  up = s[j] * up + c[j] * uq;
+                }
+
+              row[es * n] = up;
             }
-
-          row[n] = up;
         }
     }
 }
 
 static void
-svd2 (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matrix * C, gsl_matrix * D)
+svd2 (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matrix * C, gsl_matrix * D,
+      const size_t es)
 {
-  size_t i;
   double c, s, a11, a12, a21, a22;
-
-  const size_t M = (U != NULL) ? U->size1 : 0;
-  const size_t N = (V != NULL) ? V->size1 : 0;
 
   double d0 = gsl_vector_get (d, 0);
   double f0 = gsl_vector_get (f, 0);
@@ -296,20 +374,13 @@ svd2 (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matrix
 
       /* Compute U <= U G */
 
-      for (i = 0; i < M; i++)
-        {
-          double Uip = gsl_matrix_get (U, i, 0);
-          double Uiq = gsl_matrix_get (U, i, 1);
-          gsl_matrix_set (U, i, 0, c * Uip - s * Uiq);
-          gsl_matrix_set (U, i, 1, s * Uip + c * Uiq);
-        }
+      svd_rot_col2 (U, es, 0, 1, c, s);
 
       svd_rot_rows (C, 0, 1, c, s);
 
       /* Compute V <= V X */
 
-      if (V != NULL)
-        gsl_matrix_swap_columns (V, 0, 1);
+      svd_swap_col2 (V, es, 0, 1);
 
       if (D != NULL)
         gsl_matrix_swap_rows (D, 0, 1);
@@ -329,13 +400,7 @@ svd2 (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matrix
 
       /* Compute V <= V G */
 
-      for (i = 0; i < N; i++)
-        {
-          double Vip = gsl_matrix_get (V, i, 0);
-          double Viq = gsl_matrix_get (V, i, 1);
-          gsl_matrix_set (V, i, 0, c * Vip - s * Viq);
-          gsl_matrix_set (V, i, 1, s * Vip + c * Viq);
-        }
+      svd_rot_col2 (V, es, 0, 1, c, s);
 
       svd_rot_rows (D, 0, 1, c, s);
 
@@ -357,13 +422,7 @@ svd2 (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matrix
       
       /* Compute V <= V G */
       
-      for (i = 0; i < N; i++)
-        {
-          double Vip = gsl_matrix_get (V, i, 0);
-          double Viq = gsl_matrix_get (V, i, 1);
-          gsl_matrix_set (V, i, 0, c * Vip - s * Viq);
-          gsl_matrix_set (V, i, 1, s * Vip + c * Viq);
-        }
+      svd_rot_col2 (V, es, 0, 1, c, s);
 
       svd_rot_rows (D, 0, 1, c, s);
       
@@ -381,8 +440,7 @@ svd2 (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matrix
 
           /* V <= V X */
 
-          if (V != NULL)
-            gsl_matrix_swap_columns(V, 0, 1);
+          svd_swap_col2 (V, es, 0, 1);
 
           if (D != NULL)
             gsl_matrix_swap_rows(D, 0, 1);
@@ -398,13 +456,7 @@ svd2 (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matrix
       
       /* Compute U <= U G */
       
-      for (i = 0; i < M; i++)
-        {
-          double Uip = gsl_matrix_get (U, i, 0);
-          double Uiq = gsl_matrix_get (U, i, 1);
-          gsl_matrix_set (U, i, 0, c * Uip - s * Uiq);
-          gsl_matrix_set (U, i, 1, s * Uip + c * Uiq);
-        }
+      svd_rot_col2 (U, es, 0, 1, c, s);
 
       svd_rot_rows (C, 0, 1, c, s);
 
@@ -414,11 +466,9 @@ svd2 (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matrix
 
 
 static void
-chase_out_intermediate_zero (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * C, size_t k0)
+chase_out_intermediate_zero (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * C, size_t k0,
+                             const size_t es)
 {
-#if !USE_BLAS
-  const size_t M = (U != NULL) ? U->size1 : 0;
-#endif
   const size_t n = d->size;
   double c, s;
   double x, y;
@@ -435,26 +485,7 @@ chase_out_intermediate_zero (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl
 
       svd_rot_rows (C, k0, k + 1, c, s);
 
-#ifdef USE_BLAS
-      if (U != NULL)
-      {
-        gsl_vector_view Uk0 = gsl_matrix_column(U,k0);
-        gsl_vector_view Ukp1 = gsl_matrix_column(U,k+1);
-        gsl_blas_drot(&Uk0.vector, &Ukp1.vector, c, -s);
-      }
-#else
-      {
-        size_t i;
-
-        for (i = 0; i < M; i++)
-          {
-            double Uip = gsl_matrix_get (U, i, k0);
-            double Uiq = gsl_matrix_get (U, i, k + 1);
-            gsl_matrix_set (U, i, k0, c * Uip - s * Uiq);
-            gsl_matrix_set (U, i, k + 1, s * Uip + c * Uiq);
-          }
-      }
-#endif
+      svd_rot_col2 (U, es, k0, k + 1, c, s);
       
       /* compute B <= G^T B */
       
@@ -475,11 +506,8 @@ chase_out_intermediate_zero (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl
 }
 
 static void
-chase_out_trailing_zero (gsl_vector * d, gsl_vector * f, gsl_matrix * V, gsl_matrix * D)
+chase_out_trailing_zero (gsl_vector * d, gsl_vector * f, gsl_matrix * V, gsl_matrix * D, const size_t es)
 {
-#if !USE_BLAS
-  const size_t N = (V != NULL) ? V->size1 : 0;
-#endif
   const size_t n = d->size;
   double c, s;
   double x, y;
@@ -496,26 +524,7 @@ chase_out_trailing_zero (gsl_vector * d, gsl_vector * f, gsl_matrix * V, gsl_mat
 
       svd_rot_rows (D, k, n - 1, c, s);
 
-#ifdef USE_BLAS
-      if (V != NULL)
-      {
-        gsl_vector_view Vp = gsl_matrix_column(V,k);
-        gsl_vector_view Vq = gsl_matrix_column(V,n-1);
-        gsl_blas_drot(&Vp.vector, &Vq.vector, c, -s);
-      }
-#else
-      {
-        size_t i;
-   
-        for (i = 0; i < N; i++)
-          {
-            double Vip = gsl_matrix_get (V, i, k);
-            double Viq = gsl_matrix_get (V, i, n - 1);
-            gsl_matrix_set (V, i, k, c * Vip - s * Viq);
-            gsl_matrix_set (V, i, n - 1, s * Vip + c * Viq);
-          }
-      }
-#endif
+      svd_rot_col2 (V, es, k, n - 1, c, s);
 
       /* compute B <= B G */
       
@@ -536,7 +545,8 @@ chase_out_trailing_zero (gsl_vector * d, gsl_vector * f, gsl_matrix * V, gsl_mat
 }
 
 static void
-qrstep (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matrix * C, gsl_matrix * D)
+qrstep (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matrix * C, gsl_matrix * D,
+        const size_t es)
 {
   const size_t n = d->size;
   double y, z;
@@ -552,7 +562,7 @@ qrstep (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matr
 
   if (n == 2)
     {
-      svd2 (d, f, U, V, C, D);
+      svd2 (d, f, U, V, C, D, es);
       return;
     }
 
@@ -564,7 +574,7 @@ qrstep (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matr
       
       if (d_i == 0.0)
         {
-          chase_out_intermediate_zero (d, f, U, C, i);
+          chase_out_intermediate_zero (d, f, U, C, i, es);
           return;
         }
     }
@@ -576,7 +586,7 @@ qrstep (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matr
 
     if (d_nm1 == 0.0) 
       {
-        chase_out_trailing_zero (d, f, V, D);
+        chase_out_trailing_zero (d, f, V, D, es);
         return;
       }
   }
@@ -669,8 +679,8 @@ qrstep (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matr
       /* apply the stored rotations of columns k0, ..., k+1 to V and U */
       if (k - k0 + 1 == SVD_ROT_CHUNK || k == n - 2)
         {
-          svd_rot_cols (V, k0, k - k0 + 1, cv, sv);
-          svd_rot_cols (U, k0, k - k0 + 1, cu, su);
+          svd_rot_cols (V, es, k0, k - k0 + 1, cv, sv);
+          svd_rot_cols (U, es, k0, k - k0 + 1, cu, su);
           k0 = k + 1;
         }
 

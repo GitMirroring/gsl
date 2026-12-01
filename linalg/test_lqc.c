@@ -182,3 +182,94 @@ test_LQc_r(gsl_rng * r)
 
   return s;
 }
+
+/*
+ * gsl_linalg_complex_LQ_T(): Q^H B and C Q from (LQ, T2), with T2 computed
+ * with panels of nb rows from the Householder vectors and scalars of a
+ * decomposition of gsl_linalg_complex_LQ_decomp_r(), are those from (LQ, T)
+ */
+static int
+test_LQc_T_eps(const gsl_matrix_complex * A, const size_t nb, const double eps, gsl_rng * r)
+{
+  int s = 0;
+  const size_t M = A->size1;
+  const size_t N = A->size2;
+  const size_t K = 3;
+  gsl_matrix_complex * LQ = gsl_matrix_complex_alloc(M, N);
+  gsl_matrix_complex * T = gsl_matrix_complex_calloc(M, M);
+  gsl_matrix_complex * T2 = gsl_matrix_complex_calloc(nb, M);
+  gsl_matrix_complex * B = gsl_matrix_complex_alloc(N, K);
+  gsl_matrix_complex * B1 = gsl_matrix_complex_alloc(N, K);
+  gsl_matrix_complex * B2 = gsl_matrix_complex_alloc(N, K);
+  gsl_matrix_complex * C = gsl_matrix_complex_alloc(K, N);
+  gsl_matrix_complex * C1 = gsl_matrix_complex_alloc(K, N);
+  gsl_matrix_complex * C2 = gsl_matrix_complex_alloc(K, N);
+  gsl_matrix_complex * work = gsl_matrix_complex_alloc(M, K);
+  gsl_vector_complex_view tau = gsl_matrix_complex_diagonal(T);
+  char desc[128];
+
+  sprintf(desc, "complex LQ_T (%lu,%lu) nb=%lu", (unsigned long) M, (unsigned long) N, (unsigned long) nb);
+
+  create_random_complex_matrix(B, r);
+  create_random_complex_matrix(C, r);
+
+  gsl_matrix_complex_memcpy(LQ, A);
+  s += gsl_linalg_complex_LQ_decomp_r(LQ, T);
+  s += gsl_linalg_complex_LQ_T(LQ, &tau.vector, T2);
+
+  gsl_matrix_complex_memcpy(B1, B);
+  gsl_matrix_complex_memcpy(B2, B);
+  s += gsl_linalg_complex_LQ_QHmat_r(LQ, T2, B1, work);
+  s += gsl_linalg_complex_LQ_QHmat_r(LQ, T, B2, work);
+  s += test_matrix_normwise_complex(B1, B2, eps, desc, " Q^H B");
+
+  gsl_matrix_complex_memcpy(C1, C);
+  gsl_matrix_complex_memcpy(C2, C);
+  s += gsl_linalg_complex_LQ_matQ_r(LQ, T2, C1, work);
+  s += gsl_linalg_complex_LQ_matQ_r(LQ, T, C2, work);
+  s += test_matrix_normwise_complex(C1, C2, eps, desc, " C Q");
+
+  gsl_matrix_complex_free(LQ);
+  gsl_matrix_complex_free(T);
+  gsl_matrix_complex_free(T2);
+  gsl_matrix_complex_free(B);
+  gsl_matrix_complex_free(B1);
+  gsl_matrix_complex_free(B2);
+  gsl_matrix_complex_free(C);
+  gsl_matrix_complex_free(C1);
+  gsl_matrix_complex_free(C2);
+  gsl_matrix_complex_free(work);
+
+  return s;
+}
+
+static int
+test_LQc_T(gsl_rng * r)
+{
+  int s = 0;
+  const size_t nbs[] = { 1, 2, 3, 5, 8 };
+  size_t M, N, k;
+
+  for (N = 1; N <= 20; ++N)
+    {
+      for (M = 1; M <= N; ++M)
+        {
+          const double eps = 1.0e3 * N * GSL_DBL_EPSILON;
+          gsl_matrix_complex * A = gsl_matrix_complex_alloc(M, N);
+
+          create_random_complex_matrix(A, r);
+
+          s += test_LQc_T_eps(A, M, eps, r);
+
+          for (k = 0; k < sizeof(nbs) / sizeof(nbs[0]); ++k)
+            {
+              if (nbs[k] < M)
+                s += test_LQc_T_eps(A, nbs[k], eps, r);
+            }
+
+          gsl_matrix_complex_free(A);
+        }
+    }
+
+  return s;
+}
