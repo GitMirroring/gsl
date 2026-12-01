@@ -329,6 +329,39 @@ critical applications.
    out directly using the encoding of the Householder vectors without needing to form the full
    matrix :math:`Q`.  Additional workspace of size :math:`N`-by-:math:`K` is required in :data:`work`.
 
+.. function:: int gsl_linalg_QR_Qvec_r (const gsl_matrix * QR, const gsl_matrix * T, gsl_vector * v, gsl_vector * work)
+              int gsl_linalg_complex_QR_Qvec_r (const gsl_matrix_complex * QR, const gsl_matrix_complex * T, gsl_vector_complex * v, gsl_vector_complex * work)
+
+   These functions apply the matrix :math:`Q` encoded in the decomposition
+   (:data:`QR`, :data:`T`) to the vector :data:`v` of length :math:`M`,
+   storing the result :math:`Q v` in :data:`v`. Additional workspace of
+   size :math:`N` is required in :data:`work`.
+
+.. function:: int gsl_linalg_QR_Qmat_r (const gsl_matrix * QR, const gsl_matrix * T, gsl_matrix * B, gsl_matrix * work)
+              int gsl_linalg_complex_QR_Qmat_r (const gsl_matrix_complex * QR, const gsl_matrix_complex * T, gsl_matrix_complex * B, gsl_matrix_complex * work)
+
+   These functions apply the matrix :math:`Q` encoded in the decomposition
+   (:data:`QR`, :data:`T`) to the :math:`M`-by-:math:`K` matrix :data:`B`,
+   storing the result :math:`Q B` in :data:`B`. Additional workspace of
+   size :math:`N`-by-:math:`K` is required in :data:`work`.
+
+.. function:: int gsl_linalg_QR_matQ_r (const gsl_matrix * QR, const gsl_matrix * T, gsl_matrix * B, gsl_matrix * work)
+              int gsl_linalg_QR_matQT_r (const gsl_matrix * QR, const gsl_matrix * T, gsl_matrix * B, gsl_matrix * work)
+              int gsl_linalg_complex_QR_matQ_r (const gsl_matrix_complex * QR, const gsl_matrix_complex * T, gsl_matrix_complex * B, gsl_matrix_complex * work)
+              int gsl_linalg_complex_QR_matQH_r (const gsl_matrix_complex * QR, const gsl_matrix_complex * T, gsl_matrix_complex * B, gsl_matrix_complex * work)
+
+   These functions apply the matrix :math:`Q` or :math:`Q^T` (or
+   :math:`Q^{\dagger}`) encoded in the decomposition (:data:`QR`, :data:`T`)
+   to the :math:`K`-by-:math:`M` matrix :data:`B` from the right, storing
+   the result :math:`B Q` or :math:`B Q^T` (or :math:`B Q^{\dagger}`) in
+   :data:`B`. Additional workspace of size
+   :math:`K`-by-:math:`N` is required in :data:`work`.
+
+   Like :func:`gsl_linalg_QR_QTmat_r`, the functions which apply :math:`Q`
+   to a matrix use Level 3 BLAS, and for larger matrices they are much
+   faster than :func:`gsl_linalg_QR_QTmat` and :func:`gsl_linalg_QR_matQ`,
+   which apply one Householder transformation at a time.
+
 .. function:: int gsl_linalg_QR_unpack_r (const gsl_matrix * QR, const gsl_matrix * T, gsl_matrix * Q, gsl_matrix * R)
               int gsl_linalg_complex_QR_unpack_r (const gsl_matrix_complex * QR, const gsl_matrix_complex * T, gsl_matrix_complex * Q, gsl_matrix_complex * R)
 

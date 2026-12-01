@@ -676,3 +676,138 @@ test_QRc_decomp_r_blocked(gsl_rng * r)
 
   return s;
 }
+
+/*
+ * Q b, Q^H b, Q B, Q^H B, C Q and C Q^H from the block reflectors of an
+ * M-by-N decomposition with panels of nb columns, against products with the
+ * explicit M-by-M matrix Q
+ */
+static int
+test_QRc_apply_r_eps(const gsl_matrix_complex * A, const size_t nb, const double eps, gsl_rng * r)
+{
+  int s = 0;
+  const size_t M = A->size1;
+  const size_t N = A->size2;
+  const size_t K = 3;
+  gsl_matrix_complex * QR = gsl_matrix_complex_alloc(M, N);
+  gsl_matrix_complex * T = gsl_matrix_complex_alloc(nb, N);
+  gsl_matrix_complex * Q = gsl_matrix_complex_alloc(M, M);
+  gsl_matrix_complex * R = gsl_matrix_complex_alloc(N, N);
+  gsl_matrix_complex * B = gsl_matrix_complex_alloc(M, K);
+  gsl_matrix_complex * B1 = gsl_matrix_complex_alloc(M, K);
+  gsl_matrix_complex * B2 = gsl_matrix_complex_alloc(M, K);
+  gsl_matrix_complex * C = gsl_matrix_complex_alloc(K, M);
+  gsl_matrix_complex * C1 = gsl_matrix_complex_alloc(K, M);
+  gsl_matrix_complex * C2 = gsl_matrix_complex_alloc(K, M);
+  gsl_matrix_complex * workL = gsl_matrix_complex_alloc(N, K);
+  gsl_matrix_complex * workR = gsl_matrix_complex_alloc(K, N);
+  gsl_vector_complex * b = gsl_vector_complex_alloc(M);
+  gsl_vector_complex * b1 = gsl_vector_complex_alloc(M);
+  gsl_vector_complex * b2 = gsl_vector_complex_alloc(M);
+  gsl_vector_complex * work = gsl_vector_complex_alloc(N);
+  char desc[128];
+
+  sprintf(desc, "complex QR apply_r (%lu,%lu) nb=%lu", (unsigned long) M, (unsigned long) N, (unsigned long) nb);
+
+  create_random_complex_matrix(B, r);
+  create_random_complex_matrix(C, r);
+  create_random_complex_vector(b, r);
+
+  gsl_matrix_complex_memcpy(QR, A);
+  s += gsl_linalg_complex_QR_decomp_r(QR, T);
+  s += gsl_linalg_complex_QR_unpack_r(QR, T, Q, R);
+
+  /* Q b */
+  gsl_vector_complex_memcpy(b1, b);
+  s += gsl_linalg_complex_QR_Qvec_r(QR, T, b1, work);
+  gsl_blas_zgemv(CblasNoTrans, GSL_COMPLEX_ONE, Q, b, GSL_COMPLEX_ZERO, b2);
+  s += test_solution_normwise_complex(b1, b2, eps, desc, " Qvec_r");
+
+  /* Q^H b */
+  gsl_vector_complex_memcpy(b1, b);
+  s += gsl_linalg_complex_QR_QHvec_r(QR, T, b1, work);
+  gsl_blas_zgemv(CblasConjTrans, GSL_COMPLEX_ONE, Q, b, GSL_COMPLEX_ZERO, b2);
+  s += test_solution_normwise_complex(b1, b2, eps, desc, " QHvec_r");
+
+  /* Q B */
+  gsl_matrix_complex_memcpy(B1, B);
+  s += gsl_linalg_complex_QR_Qmat_r(QR, T, B1, workL);
+  gsl_blas_zgemm(CblasNoTrans, CblasNoTrans, GSL_COMPLEX_ONE, Q, B, GSL_COMPLEX_ZERO, B2);
+  s += test_matrix_normwise_complex(B1, B2, eps, desc, " Qmat_r");
+
+  /* Q^H B */
+  gsl_matrix_complex_memcpy(B1, B);
+  s += gsl_linalg_complex_QR_QHmat_r(QR, T, B1, workL);
+  gsl_blas_zgemm(CblasConjTrans, CblasNoTrans, GSL_COMPLEX_ONE, Q, B, GSL_COMPLEX_ZERO, B2);
+  s += test_matrix_normwise_complex(B1, B2, eps, desc, " QHmat_r");
+
+  /* C Q */
+  gsl_matrix_complex_memcpy(C1, C);
+  s += gsl_linalg_complex_QR_matQ_r(QR, T, C1, workR);
+  gsl_blas_zgemm(CblasNoTrans, CblasNoTrans, GSL_COMPLEX_ONE, C, Q, GSL_COMPLEX_ZERO, C2);
+  s += test_matrix_normwise_complex(C1, C2, eps, desc, " matQ_r");
+
+  /* C Q^H */
+  gsl_matrix_complex_memcpy(C1, C);
+  s += gsl_linalg_complex_QR_matQH_r(QR, T, C1, workR);
+  gsl_blas_zgemm(CblasNoTrans, CblasConjTrans, GSL_COMPLEX_ONE, C, Q, GSL_COMPLEX_ZERO, C2);
+  s += test_matrix_normwise_complex(C1, C2, eps, desc, " matQH_r");
+
+  /* Q Q^H b = b */
+  gsl_vector_complex_memcpy(b1, b);
+  s += gsl_linalg_complex_QR_QHvec_r(QR, T, b1, work);
+  s += gsl_linalg_complex_QR_Qvec_r(QR, T, b1, work);
+  s += test_solution_normwise_complex(b1, b, eps, desc, " Q Q^H b");
+
+  gsl_matrix_complex_free(QR);
+  gsl_matrix_complex_free(T);
+  gsl_matrix_complex_free(Q);
+  gsl_matrix_complex_free(R);
+  gsl_matrix_complex_free(B);
+  gsl_matrix_complex_free(B1);
+  gsl_matrix_complex_free(B2);
+  gsl_matrix_complex_free(C);
+  gsl_matrix_complex_free(C1);
+  gsl_matrix_complex_free(C2);
+  gsl_matrix_complex_free(workL);
+  gsl_matrix_complex_free(workR);
+  gsl_vector_complex_free(b);
+  gsl_vector_complex_free(b1);
+  gsl_vector_complex_free(b2);
+  gsl_vector_complex_free(work);
+
+  return s;
+}
+
+static int
+test_QRc_apply_r(gsl_rng * r)
+{
+  int s = 0;
+  const size_t nbs[] = { 1, 2, 3, 5, 8 };
+  size_t M, N, k;
+
+  for (M = 1; M <= 30; ++M)
+    {
+      for (N = 1; N <= M; ++N)
+        {
+          const double eps = 1.0e3 * M * GSL_DBL_EPSILON;
+          gsl_matrix_complex * A = gsl_matrix_complex_alloc(M, N);
+
+          create_random_complex_matrix(A, r);
+
+          /* one block reflector of all N columns */
+          s += test_QRc_apply_r_eps(A, N, eps, r);
+
+          /* panels of nb < N columns */
+          for (k = 0; k < sizeof(nbs) / sizeof(nbs[0]); ++k)
+            {
+              if (nbs[k] < N)
+                s += test_QRc_apply_r_eps(A, nbs[k], eps, r);
+            }
+
+          gsl_matrix_complex_free(A);
+        }
+    }
+
+  return s;
+}

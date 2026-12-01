@@ -3297,6 +3297,7 @@ main(void)
 
   gsl_test(test_QR_decomp_r(r),          "QR Decomposition (recursive)");
   gsl_test(test_QR_QTmat_r(r),           "QR QTmat (recursive)");
+  gsl_test(test_QR_apply_r(r),           "QR apply Q (recursive)");
   gsl_test(test_QR_solve_r(r),           "QR Solve (recursive)");
   gsl_test(test_QR_lssolve_r(r),         "QR LS Solve (recursive)");
   gsl_test(test_QR_lssolvem_r(r),        "QR LS SolveM (recursive)");
@@ -3322,6 +3323,7 @@ main(void)
 
   gsl_test(test_QR_decomp_r_blocked(r),  "QR Decomposition (blocked)");
   gsl_test(test_QRc_decomp_r_blocked(r), "Complex QR Decomposition (blocked)");
+  gsl_test(test_QRc_apply_r(r),          "Complex QR apply Q (recursive)");
   gsl_test(test_QR_U_blocked(r),         "QR_UR/UZ/UU/UD Decomposition (blocked)");
 
   gsl_test(test_QL_decomp(r),            "QL Decomposition");

@@ -328,6 +328,14 @@ int gsl_linalg_QR_QTmat (const gsl_matrix * QR, const gsl_vector * tau, gsl_matr
 
 int gsl_linalg_QR_QTmat_r(const gsl_matrix * QR, const gsl_matrix * T, gsl_matrix * B, gsl_matrix * work);
 
+int gsl_linalg_QR_Qvec_r(const gsl_matrix * QR, const gsl_matrix * T, gsl_vector * b, gsl_vector * work);
+
+int gsl_linalg_QR_Qmat_r(const gsl_matrix * QR, const gsl_matrix * T, gsl_matrix * B, gsl_matrix * work);
+
+int gsl_linalg_QR_matQ_r(const gsl_matrix * QR, const gsl_matrix * T, gsl_matrix * B, gsl_matrix * work);
+
+int gsl_linalg_QR_matQT_r(const gsl_matrix * QR, const gsl_matrix * T, gsl_matrix * B, gsl_matrix * work);
+
 int gsl_linalg_QR_matQ (const gsl_matrix * QR, const gsl_vector * tau, gsl_matrix * A);
 
 int gsl_linalg_QR_unpack (const gsl_matrix * QR, const gsl_vector * tau, gsl_matrix * Q, gsl_matrix * R);
@@ -370,6 +378,18 @@ int gsl_linalg_complex_QR_QHvec_r(const gsl_matrix_complex * QR, const gsl_matri
                                   gsl_vector_complex * b, gsl_vector_complex * work);
 
 int gsl_linalg_complex_QR_QHmat_r(const gsl_matrix_complex * QR, const gsl_matrix_complex * T,
+                                  gsl_matrix_complex * B, gsl_matrix_complex * work);
+
+int gsl_linalg_complex_QR_Qvec_r(const gsl_matrix_complex * QR, const gsl_matrix_complex * T,
+                                 gsl_vector_complex * b, gsl_vector_complex * work);
+
+int gsl_linalg_complex_QR_Qmat_r(const gsl_matrix_complex * QR, const gsl_matrix_complex * T,
+                                 gsl_matrix_complex * B, gsl_matrix_complex * work);
+
+int gsl_linalg_complex_QR_matQ_r(const gsl_matrix_complex * QR, const gsl_matrix_complex * T,
+                                 gsl_matrix_complex * B, gsl_matrix_complex * work);
+
+int gsl_linalg_complex_QR_matQH_r(const gsl_matrix_complex * QR, const gsl_matrix_complex * T,
                                   gsl_matrix_complex * B, gsl_matrix_complex * work);
 
 int gsl_linalg_complex_QR_Qvec (const gsl_matrix_complex * QR, const gsl_vector_complex * tau, gsl_vector_complex * v);

@@ -275,7 +275,7 @@ regls_stdform (gsl_regls_workspace * w)
       nnull = w->nnull;
       w->fac_valid = 0; /* W and T are used */
 
-      /* H = R K = [ R K_p  R K_o ] = (K^T R^T)^T */
+      /* H = R K = [ R K_p  R K_o ] */
       {
         gsl_matrix_const_view K1 = gsl_matrix_const_submatrix (w->K, 0, 0, N, w->nK);
         gsl_vector_const_view tau = gsl_vector_const_subvector (w->Ktau, 0, w->nK);
@@ -284,15 +284,13 @@ regls_stdform (gsl_regls_workspace * w)
           {
             /* blocked, with the triangular factors w->KT of the panels' block reflectors */
             gsl_matrix_const_view T = gsl_matrix_const_submatrix (w->KT, 0, 0, GSL_MIN (w->KT->size1, r), r);
-            gsl_matrix_view work = gsl_matrix_submatrix (w->W, 0, 0, r, N);
+            gsl_matrix_view work = gsl_matrix_submatrix (w->W, 0, 0, N, r);
 
-            gsl_matrix_transpose_memcpy (w->H, w->R);
+            gsl_matrix_memcpy (w->H, w->R);
 
-            status = gsl_linalg_QR_QTmat_r (&K1.matrix, &T.matrix, w->H, &work.matrix);
+            status = gsl_linalg_QR_matQ_r (&K1.matrix, &T.matrix, w->H, &work.matrix);
             if (status)
               return status;
-
-            gsl_matrix_transpose (w->H);
           }
         else
           {
