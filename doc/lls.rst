@@ -622,7 +622,7 @@ squares problem are as follows:
 .. function:: int gsl_multifit_linear_genform1 (const gsl_vector * L, const gsl_vector * cs, gsl_vector * c, gsl_multifit_linear_workspace * work)
 
    After a regularized system has been solved with
-   :math:`L = \diag(\l_0,\l_1,...,\l_{p-1})`,
+   :math:`L = \diag(l_0,l_1,...,l_{p-1})`,
    this function backtransforms the standard form solution vector :data:`cs`
    to recover the solution vector of the original problem :data:`c`. The
    diagonal matrix elements :math:`l_i` are provided in
@@ -1572,7 +1572,7 @@ Large Dense Linear Least Squares Routines
 .. function:: int gsl_multilarge_linear_genform1 (const gsl_vector * L, const gsl_vector * cs, gsl_vector * c, gsl_multilarge_linear_workspace * work)
 
    After a regularized system has been solved with
-   :math:`L = \diag(\l_0,\l_1,...,\l_{p-1})`,
+   :math:`L = \diag(l_0,l_1,...,l_{p-1})`,
    this function backtransforms the standard form solution vector :data:`cs`
    to recover the solution vector of the original problem :data:`c`. The
    diagonal matrix elements :math:`l_i` are provided in

@@ -59,7 +59,8 @@ its summary; a release needs all of them to have run.
 * NEWS: the first line is "* What is new in gsl-X.Y:"; every bug fix
   ends with "(reported by A. Lastname)" where known.
 
-* doc/conf.py: release = 'X.Y' and the copyright years.
+* doc/conf.py needs no change: it takes the version from AC_INIT in
+  configure.ac and the copyright year from the build date.
 
 * doc/gsl-ref.info is distributed and installed from the repository, so
   regenerate and commit it:
@@ -109,7 +110,7 @@ What it covers (see the comment at the top of the script):
   - all installed headers compiled together (C and C++) and each one on
     its own (C89 -pedantic, C99 with HAVE_INLINE, C11 after <complex.h>,
     C++)
-  - version numbers consistent in configure.ac, NEWS and doc/conf.py;
+  - version numbers consistent in configure.ac, NEWS and doc/gsl-ref.info;
     autoreconf -W all
   - make check with: default flags; strict C89; CC=c99; -std=c2x; the
     library fallbacks for the C99 math functions; -O3 with FMA
@@ -194,30 +195,28 @@ The web pages are a CVS repository on Savannah:
     export CVS_RSH=ssh
     cvs -z3 -d:ext:USER@cvs.sv.gnu.org:/web/gsl co gsl
 
-Build the manual from the release tag (step 4's export, or doc/ of a
-clean checkout of release-X-Y):
+scripts/update_www.py builds the manual from the release tag and stages
+it in the CVS checkout.  The web manual renders equations in the browser
+with MathJax (sphinx-build -t web, see doc/conf.py) instead of one PNG
+per equation, so a release adds and removes a handful of files rather
+than thousands.  MathJax is served from www.gnu.org, not a CDN: download
+the npm package once (Apache-2.0; the script adds the LibreJS license
+label):
 
-    cd doc
-    make clean ; make html
-    rsync -av --delete --cvs-exclude _build/ /path/to/www/gsl/doc/
-    make latexpdf
-    cp _build/latex/gsl-ref.pdf /path/to/www/gsl/doc/latex
+    curl -LO https://registry.npmjs.org/mathjax/-/mathjax-3.2.2.tgz
 
-Then register removed and new files with CVS:
+    scripts/update_www.py --rev release-X-Y --www /path/to/www/gsl \
+        --mathjax mathjax-3.2.2.tgz --workdir /tmp/gsl-www
 
-    # files deleted by rsync --delete
-    cd /path/to/www/gsl
-    cvs remove
+It builds the HTML and PDF manuals from git archive of the tag, rsyncs
+them into doc/html and doc/latex (leaving the CVS directories alone),
+and writes WORKDIR/cvs-commands.sh with the cvs add (directories first,
+binary files with -kb) and cvs remove commands, many files per command.
+Nothing is sent to the server.  Look at doc/html/index.html in a
+browser (equations, search), then
 
-    # new files: first the directories (other than CVS), then the files
-    cd /path/to/www/gsl/doc/html
-    find . -type d \! -name CVS -exec cvs add '{}' \;
-    find . \( -type d -name CVS -prune \) -o \( -type f -exec cvs add '{}' \; \)
-
-    # the same for the doctrees directory
-    cd /path/to/www/gsl/doc/doctrees
-    find . -type d \! -name CVS -exec cvs add '{}' \;
-    find . \( -type d -name CVS -prune \) -o \( -type f -exec cvs add '{}' \; \)
+    sh /tmp/gsl-www/cvs-commands.sh
+    cd /path/to/www/gsl && cvs -nq update    # only M, A and R lines
 
 Edit gsl.html: the version number, the release date and the link to
 NEWS.  Then:

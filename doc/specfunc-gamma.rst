@@ -62,8 +62,8 @@ can be found in Abramowitz & Stegun, Chapter 6.
 
       .. math::
 
-         \Gamma^*(x) &= \Gamma(x)/(\sqrt{2\pi} x^{(x-1/2)} \exp(-x))\cr
-                     &= \left(1 + {1 \over 12x} + ...\right) \quad\hbox{for~} x\to \infty\cr
+         \Gamma^*(x) &= \Gamma(x)/(\sqrt{2\pi} x^{(x-1/2)} \exp(-x)) \\
+                     &= \left(1 + {1 \over 12x} + ...\right) \quad\hbox{for~} x\to \infty
 
    .. only:: texinfo
 

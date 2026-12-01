@@ -402,7 +402,7 @@ several standard ways.
 
    .. only:: not texinfo
 
-      .. math:: |dx_i| < \hbox{\it epsabs} + \hbox{\it epsrel\/}\, |x_i|
+      .. math:: |dx_i| < \textit{epsabs} + \textit{epsrel}\, |x_i|
 
    .. only:: texinfo
 

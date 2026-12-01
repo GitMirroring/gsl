@@ -92,9 +92,9 @@ Relative Exponential Functions
       .. math::
 
          \hbox{exprel}_N(x)
-                     &= N!/x^N \left(\exp(x) - \sum_{k=0}^{N-1} x^k/k!\right)\cr
-                     &= 1 + x/(N+1) + x^2/((N+1)(N+2)) + \dots\cr
-                     &= {}_1F_1(1,1+N,x)\cr
+                     &= N!/x^N \left(\exp(x) - \sum_{k=0}^{N-1} x^k/k!\right) \\
+                     &= 1 + x/(N+1) + x^2/((N+1)(N+2)) + \dots \\
+                     &= {}_1F_1(1,1+N,x)
 
    .. only:: texinfo
 

@@ -6,12 +6,26 @@
 # -- Project information -----------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#project-information
 
+import os
+import re
+import time
+
 import sphinx_rtd_theme
 
+def gsl_version():
+    """the version in AC_INIT of ../configure.ac (in git and in the tarball)"""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, 'configure.ac')
+    with open(path) as f:
+        m = re.search(r'AC_INIT\(\[gsl\],\s*\[([^\]]+)\]', f.read())
+    if not m:
+        raise RuntimeError('no AC_INIT([gsl],[X.Y]) in %s' % path)
+    return m.group(1)
+
 project = 'GSL'
-copyright = '1996-2026 The GSL Team'
+# the current year (Sphinx uses SOURCE_DATE_EPOCH instead when it is set)
+copyright = '1996-%s The GSL Team' % time.strftime('%Y')
 author = 'The GSL Team'
-release = '2.9'
+release = gsl_version()
 title = 'GNU Scientific Library'
 
 # -- General configuration ---------------------------------------------------
@@ -93,6 +107,27 @@ latex_documents = [
 ]
 
 imgmath_latex_preamble = my_latex_preamble
+
+# -- Web manual (sphinx-build -t web, see scripts/update_www.py) -------------
+#
+# The manual on www.gnu.org renders equations in the browser with a
+# self-hosted MathJax 3 (_static/mathjax/tex-svg-full.js, copied in by
+# update_www.py; no CDN), instead of one PNG per equation.  The macros
+# below correspond to my_latex_preamble.
+
+if tags.has('web'):
+    extensions = [e for e in extensions if e != 'sphinx.ext.imgmath']
+    extensions.append('sphinx.ext.mathjax')
+    mathjax_path = 'mathjax/tex-svg-full.js'
+    mathjax_macros = dict((op, '\\operatorname{%s}' % op) for op in
+                          ('arccosh', 'arcsinh', 'arctanh', 'arcsec', 'arccsc',
+                           'arccot', 'csch', 'sech', 'arcsech', 'arccsch',
+                           'arccoth', 'erf', 'erfc', 'sgn', 'sinc', 'Var', 'diag'))
+    mathjax_macros['Hat'] = ['\\hat{#1}', 1]     # amsmath, not in MathJax
+    mathjax_macros['undermat'] = [
+        '\\rlap{\\smash{\\underbrace{\\phantom{\\begin{matrix}#2\\end{matrix}}}'
+        '_{\\text{$#1$}}}}#2', 2]
+    mathjax3_config = {'tex': {'macros': mathjax_macros}}
 
 # -- Options for manual page output ---------------------------------------
 

@@ -14,7 +14,7 @@ Checks (see --list):
               functions declared and defined under the same guard; config.h use in sources and installed headers; all headers
               compiled together (C, C++) and each header on its own (C89
               -pedantic, C99 with HAVE_INLINE, C11 after <complex.h>, C++);
-              version numbers consistent (configure.ac, NEWS, doc/conf.py);
+              version numbers consistent (configure.ac, NEWS, doc/gsl-ref.info);
               autoreconf -W all
   build:*     configure, make, make check: strict C89 (which uses all the
               math fallbacks), strict C99, C2x, the fallbacks with a C99
@@ -766,7 +766,7 @@ def check_headers(ctx):
 
 
 def check_version(ctx):
-    """version strings consistent across configure.ac, NEWS, doc/conf.py and doc/gsl-ref.info"""
+    """version strings consistent across configure.ac, NEWS and doc/gsl-ref.info"""
     src = prepare_source(ctx)
     cfg = open(os.path.join(src, "configure.ac")).read()
     details, status = [], "PASS"
@@ -780,17 +780,14 @@ def check_version(ctx):
     if not news.startswith("* What is new in gsl-%s:" % v):
         details.append("NEWS starts with %r, expected '* What is new in gsl-%s:'" % (news, v))
         status = "WARN"
+    # doc/conf.py takes the version from AC_INIT and the year from the date;
+    # only an older conf.py with the values written in can disagree
     conf = open(os.path.join(src, "doc", "conf.py")).read()
     for key in ("release", "version"):
         mm = re.search(r"^%s\s*=\s*'([^']*)'" % key, conf, re.M)
         if mm and mm.group(1) != v:
             details.append("doc/conf.py %s = '%s', expected '%s'" % (key, mm.group(1), v))
             status = "WARN"
-    year = time.strftime("%Y")
-    mm = re.search(r"^copyright\s*=\s*'([^']*)'", conf, re.M)
-    if mm and year not in mm.group(1):
-        details.append("doc/conf.py copyright '%s' does not include %s" % (mm.group(1), year))
-        status = "WARN"
     try:
         info = open(os.path.join(src, "doc", "gsl-ref.info"), errors="replace").read(2000)
     except OSError:
@@ -1142,7 +1139,7 @@ def check_qemu(ctx, target):
 def all_checks():
     """(name, group, description, function); in the order they run"""
     checks = [
-        ("version", "static", "version numbers in configure.ac, NEWS, doc/conf.py", check_version),
+        ("version", "static", "version numbers in configure.ac, NEWS, doc/gsl-ref.info", check_version),
         ("config-h", "static", "config.h use in headers and sources", check_config_h),
         ("build:default", "build", BUILDS["default"][0], lambda c: check_build(c, "default")),
         ("symbols", "static", "exported symbols prefixed with gsl_", check_symbols),

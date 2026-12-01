@@ -240,7 +240,7 @@ below allows the user to test the precision of the current result.
 
    .. only:: not texinfo
 
-      .. math:: |a - b| < \hbox{\it epsabs} + \hbox{\it epsrel\/}\, \min(|a|,|b|)
+      .. math:: |a - b| < \textit{epsabs} + \textit{epsrel}\, \min(|a|,|b|)
 
    .. only:: texinfo
 
@@ -260,7 +260,7 @@ below allows the user to test the precision of the current result.
 
    .. only:: not texinfo
 
-      .. math:: |x_m - x_m^*| < \hbox{\it epsabs} + \hbox{\it epsrel\/}\, x_m^*
+      .. math:: |x_m - x_m^*| < \textit{epsabs} + \textit{epsrel}\, x_m^*
 
    .. only:: texinfo
 

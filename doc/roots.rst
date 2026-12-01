@@ -379,7 +379,7 @@ several standard ways.
 
    .. only:: not texinfo
 
-      .. math:: |a - b| < \hbox{\it epsabs} + \hbox{\it epsrel\/}\, \min(|a|,|b|)
+      .. math:: |a - b| < \textit{epsabs} + \textit{epsrel}\, \min(|a|,|b|)
 
    .. only:: texinfo
 
@@ -399,7 +399,7 @@ several standard ways.
 
    .. only:: not texinfo
 
-      .. math:: |r - r^*| < \hbox{\it epsabs} + \hbox{\it epsrel\/}\, r^*
+      .. math:: |r - r^*| < \textit{epsabs} + \textit{epsrel}\, r^*
 
    .. only:: texinfo
 
@@ -421,7 +421,7 @@ several standard ways.
 
    .. only:: not texinfo
 
-      .. math:: |x_1 - x_0| < \hbox{\it epsabs} + \hbox{\it epsrel\/}\, |x_1|
+      .. math:: |x_1 - x_0| < \textit{epsabs} + \textit{epsrel}\, |x_1|
 
    .. only:: texinfo
 
