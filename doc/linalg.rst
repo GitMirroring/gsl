@@ -1586,7 +1586,7 @@ solution of an underdetermined system.
    on the singular vectors.
 
    The workspace :data:`work` is :math:`nb`-by-:math:`L` with
-   :math:`L \ge 2N + \max(M + 2N + 2, K_B, K_C)`, where :math:`K_B` and
+   :math:`L \ge M + 4N + 2 + \max(K_B, K_C)`, where :math:`K_B` and
    :math:`K_C` are the numbers of columns of :data:`B` and :data:`C`. Its
    number of rows :math:`nb \ge 1` is the band width of the two-stage
    reduction; values of 16 to 32 are suitable.

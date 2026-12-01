@@ -22,6 +22,14 @@
  * implicit QR iteration on a real bidiagonal matrix
  */
 
+/*
+ * largest number of columns and rows which the SVD functions reduce
+ * together in the one-stage bidiagonalization (the number of rows of the
+ * workspace passed to gsl_linalg_bidiag_decomp2()): smaller than the panels
+ * of the other steps, for which the workspace of the SVD is dimensioned
+ */
+#define SVD_BIDIAG_NB 16
+
 static void
 chop_small_elements (gsl_vector * d, gsl_vector * f)
 {

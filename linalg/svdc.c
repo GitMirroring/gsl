@@ -140,8 +140,8 @@ Inputs: A    - M-by-N matrix, M >= N; destroyed on output
                to the range of A
         C    - N-by-KC matrix, or NULL; on output, V^H C
         S    - (output) singular values in decreasing order, length N
-        work - workspace, nb-by-L with L >= 2*N + max(M + 2*N + 2, KB, KC); nb
-               is the band width of the two-stage bidiagonalization
+        work - workspace, nb-by-L with L >= M + 4*N + 2 + max(KB, KC); nb is
+               the band width of the two-stage bidiagonalization
 
 Return: success/error
 
@@ -183,9 +183,9 @@ gsl_linalg_complex_SV_values (gsl_matrix_complex * A, gsl_matrix_complex * B, gs
     {
       GSL_ERROR ("length of vector S must match second dimension of matrix A", GSL_EBADLEN);
     }
-  else if (work->size1 == 0 || work->size2 < 2 * N + GSL_MAX (M + 2 * N + 2, GSL_MAX (KB, KC)))
+  else if (work->size1 == 0 || work->size2 < M + 4 * N + 2 + GSL_MAX (KB, KC))
     {
-      GSL_ERROR ("workspace must be nb-by-L with L >= 2*N + max(M + 2*N + 2, KB, KC)", GSL_EBADLEN);
+      GSL_ERROR ("workspace must be nb-by-L with L >= M + 4*N + 2 + max(KB, KC)", GSL_EBADLEN);
     }
   else if (N == 1)
     {
@@ -222,22 +222,16 @@ gsl_linalg_complex_SV_values (gsl_matrix_complex * A, gsl_matrix_complex * B, gs
       gsl_vector_complex_view tU = gsl_matrix_complex_subrow (work, 0, L - 3 * N, N);
       gsl_vector_complex_view tV = gsl_matrix_complex_subrow (work, 0, L - 2 * N, N - 1);
       gsl_vector_view f = gsl_vector_view_array_with_stride (work->data + 2 * (L - N), 2, N - 1);
-      gsl_matrix_complex_view wb = gsl_matrix_complex_submatrix (work, 0, 0, work->size1, M + N + 2);
+      gsl_matrix_complex_view wb = gsl_matrix_complex_submatrix (work, 0, 0, GSL_MIN (work->size1, SVD_BIDIAG_NB), M + N + 2);
 
       return svdc_values_onestage (A, B, C, S, &f.vector, &tU.vector, &tV.vector, &wb.matrix);
     }
   else
     {
-      /*
-       * see gsl_linalg_SV_values(); for N < 6 the band matrix and the
-       * workspace of its bidiagonalization are small local arrays
-       */
-      const size_t nbe = (N >= 6) ? GSL_MIN (work->size1, (N - 4) / 2) : 1;
-      double buf[2 * 5 * 6];
-      gsl_matrix_complex_view AB = (N >= 6) ? gsl_matrix_complex_submatrix (A, 0, 0, N, nbe + 1)
-                                            : gsl_matrix_complex_view_array (buf, N, 2);
-      gsl_matrix_complex_view W2 = (N >= 6) ? gsl_matrix_complex_submatrix (A, 0, nbe + 1, N, nbe + 3)
-                                            : gsl_matrix_complex_view_array (buf + 4 * N, N, 4);
+      /* see gsl_linalg_SV_values() */
+      const size_t nbe = GSL_MIN (work->size1, (N - 4) / 2);
+      gsl_matrix_complex_view AB = gsl_matrix_complex_submatrix (A, 0, 0, N, nbe + 1);
+      gsl_matrix_complex_view W2 = gsl_matrix_complex_submatrix (A, 0, nbe + 1, N, nbe + 3);
       gsl_matrix_complex_view TU = gsl_matrix_complex_submatrix (work, 0, 0, nbe, N);
       gsl_matrix_complex_view TV = gsl_matrix_complex_submatrix (work, 0, N, nbe, N);
       gsl_matrix_complex_view W = gsl_matrix_complex_submatrix (work, 0, 2 * N, nbe, work->size2 - 2 * N);
@@ -441,7 +435,7 @@ svdc_bidiag_blocked (gsl_matrix_complex * A, gsl_matrix_complex * V, gsl_vector 
   const size_t nb = GSL_MIN (work->size1, N);
   gsl_vector_complex_view tU = gsl_matrix_complex_subrow (work, 0, work->size2 - 3 * N, N);
   gsl_vector_complex_view tV = gsl_matrix_complex_subrow (work, 0, work->size2 - 2 * N, N - 1);
-  gsl_matrix_complex_view wb = gsl_matrix_complex_submatrix (work, 0, 0, work->size1, M + N + 2);
+  gsl_matrix_complex_view wb = gsl_matrix_complex_submatrix (work, 0, 0, GSL_MIN (work->size1, SVD_BIDIAG_NB), M + N + 2);
   int status;
   size_t i, j;
 

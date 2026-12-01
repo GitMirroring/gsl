@@ -232,8 +232,8 @@ Inputs: A    - M-by-N matrix, M >= N; destroyed on output
                the least squares problem min || A x - B(:,j) ||
         C    - N-by-KC matrix, or NULL; on output, V^T C
         S    - (output) singular values in decreasing order, length N
-        work - workspace, nb-by-L with L >= 2*N + max(M + 2*N + 2, KB, KC);
-               its number of rows nb >= 1 is the band width of the two-stage
+        work - workspace, nb-by-L with L >= M + 4*N + 2 + max(KB, KC); its
+               number of rows nb >= 1 is the band width of the two-stage
                bidiagonalization (16 to 32 are suitable values)
 
 Return: success/error
@@ -282,9 +282,9 @@ gsl_linalg_SV_values (gsl_matrix * A, gsl_matrix * B, gsl_matrix * C, gsl_vector
     {
       GSL_ERROR ("length of vector S must match second dimension of matrix A", GSL_EBADLEN);
     }
-  else if (work->size1 == 0 || work->size2 < 2 * N + GSL_MAX (M + 2 * N + 2, GSL_MAX (KB, KC)))
+  else if (work->size1 == 0 || work->size2 < M + 4 * N + 2 + GSL_MAX (KB, KC))
     {
-      GSL_ERROR ("workspace must be nb-by-L with L >= 2*N + max(M + 2*N + 2, KB, KC)", GSL_EBADLEN);
+      GSL_ERROR ("workspace must be nb-by-L with L >= M + 4*N + 2 + max(KB, KC)", GSL_EBADLEN);
     }
   else if (N == 1)
     {
@@ -313,7 +313,7 @@ gsl_linalg_SV_values (gsl_matrix * A, gsl_matrix * B, gsl_matrix * C, gsl_vector
       /* small matrices: one-stage bidiagonalization (gsl_linalg_bidiag_decomp2()),
          with the superdiagonal in the last N elements of the first row of the workspace */
       gsl_vector_view f = gsl_matrix_subrow (work, 0, work->size2 - N, N - 1);
-      gsl_matrix_view wb = gsl_matrix_submatrix (work, 0, 0, work->size1, M + N + 2);
+      gsl_matrix_view wb = gsl_matrix_submatrix (work, 0, 0, GSL_MIN (work->size1, SVD_BIDIAG_NB), M + N + 2);
 
       return svd_values_onestage (A, B, C, S, &f.vector, &wb.matrix);
     }
@@ -1223,7 +1223,7 @@ svd_bidiag_blocked (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_vector *
   const size_t nb = GSL_MIN (work->size1, N);
   gsl_vector_view tU = gsl_matrix_subrow (work, 0, work->size2 - 3 * N, N);
   gsl_vector_view tV = gsl_matrix_subrow (work, 0, work->size2 - 2 * N, N - 1);
-  gsl_matrix_view wb = gsl_matrix_submatrix (work, 0, 0, work->size1, M + N + 2);
+  gsl_matrix_view wb = gsl_matrix_submatrix (work, 0, 0, GSL_MIN (work->size1, SVD_BIDIAG_NB), M + N + 2);
   int status;
   size_t i, j;
 

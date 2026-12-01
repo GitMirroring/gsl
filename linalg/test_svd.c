@@ -335,7 +335,7 @@ test_SV_values_eps(const gsl_matrix * A, const gsl_matrix * B, const size_t nb, 
   gsl_vector * S2 = gsl_vector_alloc(N);
   gsl_matrix * UTB = gsl_matrix_alloc(N, K);
   gsl_matrix * VT = gsl_matrix_alloc(N, N);
-  gsl_matrix * wm = gsl_matrix_alloc(nb, 2 * N + GSL_MAX(M + 2 * N + 2, K));
+  gsl_matrix * wm = gsl_matrix_alloc(nb, M + 4 * N + 2 + GSL_MAX(K, N));
   double S0;
   size_t i, j;
 
@@ -621,7 +621,7 @@ test_SVc_values_eps(const gsl_matrix_complex * A, const size_t nb, const double 
   gsl_matrix_complex * I = gsl_matrix_complex_alloc(N, N);
   gsl_matrix_complex * VV = gsl_matrix_complex_alloc(N, N);
   gsl_matrix_complex * SVH = gsl_matrix_complex_calloc(M, N);
-  gsl_matrix_complex * wm = gsl_matrix_complex_alloc(nb, 4 * N + M + 2);
+  gsl_matrix_complex * wm = gsl_matrix_complex_alloc(nb, M + 4 * N + 2 + N);
   gsl_vector * S = gsl_vector_alloc(N);
   gsl_vector * S2 = gsl_vector_alloc(N);
   gsl_matrix * R = gsl_matrix_alloc(2 * M, 2 * N);
@@ -730,7 +730,7 @@ test_SVc_values_large(const size_t M, const size_t N, const size_t nb, gsl_rng *
   gsl_matrix_complex * C1 = gsl_matrix_complex_alloc(N, K);
   gsl_matrix_complex * UHB = gsl_matrix_complex_alloc(N, K);
   gsl_matrix_complex * VHC = gsl_matrix_complex_alloc(N, K);
-  gsl_matrix_complex * wv = gsl_matrix_complex_alloc(nb, 4 * N + M + 2);
+  gsl_matrix_complex * wv = gsl_matrix_complex_alloc(nb, M + 4 * N + 2 + K);
   gsl_matrix_complex * wd = gsl_matrix_complex_alloc(32, 2 * M + 4 * N);
   gsl_vector * S = gsl_vector_alloc(N);
   gsl_vector * S1 = gsl_vector_alloc(N);
