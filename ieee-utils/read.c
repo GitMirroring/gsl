@@ -36,19 +36,20 @@ gsl_ieee_read_mode_string (const char * description,
   char * start ;
   char * end;
   char * p;
+  size_t len = strlen (description) + 1 ;
 
   int precision_count = 0 ;
   int rounding_count = 0 ;
   int exception_count = 0 ;
 
-  start = (char *) malloc(strlen(description) + 1) ;
+  start = (char *) malloc(len) ;
 
   if (start == 0) 
     {
       GSL_ERROR ("no memory to parse mode string", GSL_ENOMEM) ;
     }
 
-  strcpy (start, description) ;
+  memcpy (start, description, len) ;   /* not strcpy: OpenBSD's linker warns */
 
   p = start ;
 

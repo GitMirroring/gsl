@@ -213,9 +213,12 @@ gsl_integration_qawf (gsl_function * f,
       return GSL_SUCCESS ;
     }
 
+  /* keep the extrapolated result only if its relative error is smaller
+     than that of the partial sum (QUADPACK dqawfe) */
+
   if (res_ext != 0.0 && area != 0.0)
     {
-      if (err_ext / fabs (res_ext) > errsum / fabs (area))
+      if (err_ext / fabs (res_ext) > total_error / fabs (area))
         goto compute_result;
     }
   else if (err_ext > errsum)
@@ -227,10 +230,9 @@ gsl_integration_qawf (gsl_function * f,
       goto return_error;
     }
 
-  if (error_type == 4)
-    {
-      err_ext = err_ext + truncation_error;
-    }
+  /* an error occurred: include the truncation error of the partial sum */
+
+  *abserr = err_ext + truncation_error;
 
   goto return_error;
 

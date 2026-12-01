@@ -1,4 +1,11 @@
-* What is new in gsl-2.9:
+* What is new in gsl-2.10:
+
+** gsl_integration_qawf: when the cycle limit is reached, the
+   extrapolated result is now kept if it is more accurate than the
+   partial sum, and the truncation error is included in the error
+   estimate (as in QUADPACK)
+
+* What was new in gsl-2.9:
 
 ** new implementation of gsl_cdf_tdist_Pinv and gsl_cdf_tdist_Qinv
 

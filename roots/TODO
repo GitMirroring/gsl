@@ -26,10 +26,6 @@ optionally a df, using gsl_deriv to approximate the derivative if it is
 not provided, so that the fdfsolvers can be used without an analytic
 derivative.
 
-* Remove the dead files utility.c, demo.c, demo1.c, demof.c, demof.h:
-they are not built or distributed and use the pre-1.0 API. The examples
-in the manual are doc/examples/roots.c and doc/examples/demo_fn.c.
-
 * Lower priority: Ridders' method; Chandrupatla's method; a one-call
 convenience driver.
 

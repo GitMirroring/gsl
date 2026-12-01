@@ -2118,9 +2118,22 @@ main (void)
     /* We can only get within two orders of magnitude on the error
        here, which is very sensitive to the floating point precision */
 
-    for (i = 0; i < 9 ; i++) 
+    for (i = 0; i < 9 ; i++)
         gsl_test_rel(w->elist[i],e[i],50.0,"qawf(f457) elist") ;
 
+    /* With too few cycles (GSL_EMAXITER) the extrapolated result is kept
+       when its relative error is smaller than that of the partial sum
+       including its truncation error, and the truncation error is added
+       to the error estimate (QUADPACK dqawfe) */
+
+    status = gsl_integration_qawf (&f, 0.0, 1e-7, 10,
+                                   w, wc, wo, &result, &abserr) ;
+
+    gsl_test_int(status,GSL_EMAXITER,"qawf(f457) limit=10 status") ;
+    gsl_test_abs(result,1.0,1e-8,"qawf(f457) limit=10 extrapolated result") ;
+    gsl_test(!(abserr >= fabs(result - 1.0) && abserr < 0.1),
+             "qawf(f457) limit=10 abserr %g bounds the error %g",
+             abserr, fabs(result - 1.0)) ;
 
     gsl_integration_qawo_table_free (wo) ;
     gsl_integration_workspace_free (wc) ;

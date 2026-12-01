@@ -1,6 +1,6 @@
 dnl Process this file with autoconf to produce a configure script.
 
-AC_INIT([gsl],[2.9])
+AC_INIT([gsl],[2.9+])
 AC_CONFIG_SRCDIR(gsl_math.h)
 AC_CONFIG_MACRO_DIRS([m4])
 
