@@ -38,15 +38,29 @@
 #define SVD_TWO_STAGE_MIN 500
 
 /* algorithms of the SVD of a wide matrix (svd_wide()) */
-#define SVD_GOLUB_REINSCH 0
-#define SVD_MODIFIED      1
-#define SVD_JACOBI        2
+#define SVD_GOLUB_REINSCH  0
+#define SVD_MODIFIED       1
+#define SVD_JACOBI         2
+#define SVD_GOLUB_REINSCH2 3
+
+/*
+ * gsl_linalg_SV_decomp(), gsl_linalg_SV_decomp2(): U and V are formed with
+ * block reflectors for N >= SVD_BLOCK_MIN (at least 2), in panels of SVD_NB
+ * Householder transformations in gsl_linalg_SV_decomp()
+ */
+#define SVD_BLOCK_MIN 48
+#define SVD_NB        32
 
 static int svd_wide (gsl_matrix * A, gsl_matrix * X, gsl_matrix * V, gsl_vector * S,
                      gsl_vector * work, const int method);
 static int svd_bidiag_iterate (gsl_vector * S, gsl_vector * f, gsl_matrix * U, gsl_matrix * V,
                                gsl_matrix * C, gsl_matrix * D);
 static int svd_values_finish (gsl_vector * S, gsl_vector * f, gsl_matrix * C, gsl_matrix * D);
+static void svd_column (gsl_matrix * A, gsl_matrix * V, gsl_vector * S);
+static int svd_decomp_tall (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_vector * f,
+                            gsl_matrix * work);
+static int svd_bidiag_blocked (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_vector * f,
+                               gsl_matrix * work);
 static int svd_values_onestage (gsl_matrix * A, gsl_matrix * B, gsl_matrix * C, gsl_vector * S,
                                 gsl_vector * f);
 
@@ -74,11 +88,8 @@ int
 gsl_linalg_SV_decomp (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, 
                       gsl_vector * work)
 {
-  size_t i, j;
-
   const size_t M = A->size1;
   const size_t N = A->size2;
-  const size_t K = GSL_MIN (M, N);
 
   if (V->size1 != N)
     {
@@ -109,84 +120,105 @@ gsl_linalg_SV_decomp (gsl_matrix * A, gsl_matrix * V, gsl_vector * S,
 
   if (N == 1)
     {
-      gsl_vector_view column = gsl_matrix_column (A, 0);
-      double norm = gsl_blas_dnrm2 (&column.vector);
-
-      gsl_vector_set (S, 0, norm); 
-      gsl_matrix_set (V, 0, 0, 1.0);
-      
-      if (norm != 0.0)
-        {
-          gsl_blas_dscal (1.0/norm, &column.vector);
-        }
-
+      svd_column (A, V, S);
       return GSL_SUCCESS;
     }
-  
-  {
-    gsl_vector_view f = gsl_vector_subvector (work, 0, K - 1);
-    
-    /* bidiagonalize matrix A, unpack A into U S V */
-    
-    gsl_linalg_bidiag_decomp (A, S, &f.vector);
-    gsl_linalg_bidiag_unpack2 (A, S, &f.vector, V);
-    
+  else if (N < SVD_BLOCK_MIN)
     {
-      int status = svd_bidiag_iterate (S, &f.vector, A, V, NULL, NULL);
+      /* small matrices: U and V are formed one Householder transformation at a time */
+      gsl_vector_view f = gsl_vector_subvector (work, 0, N - 1);
 
-      if (status)
-        return status;
+      return svd_decomp_tall (A, V, S, &f.vector, NULL);
     }
-  }
+  else
+    {
+      /* gsl_linalg_SV_decomp2() with an allocated workspace */
+      gsl_matrix * mwork = gsl_matrix_alloc (GSL_MIN (SVD_NB, N), 2 * M + 4 * N);
+      int status;
 
-  /* Make singular values positive by reflections if necessary */
-  
-  for (j = 0; j < K; j++)
-    {
-      double Sj = gsl_vector_get (S, j);
-      
-      if (Sj < 0.0)
+      if (mwork == NULL)
         {
-          for (i = 0; i < N; i++)
-            {
-              double Vij = gsl_matrix_get (V, i, j);
-              gsl_matrix_set (V, i, j, -Vij);
-            }
-          
-          gsl_vector_set (S, j, -Sj);
+          GSL_ERROR ("failed to allocate workspace", GSL_ENOMEM);
         }
+
+      status = gsl_linalg_SV_decomp2 (A, V, S, mwork);
+
+      gsl_matrix_free (mwork);
+
+      return status;
     }
-  
-  /* Sort singular values into decreasing order */
-  
-  for (i = 0; i < K; i++)
+}
+
+/*
+gsl_linalg_SV_decomp2()
+  Singular value decomposition A = U S V^T, as gsl_linalg_SV_decomp(),
+with a workspace which allows U and V to be formed with Level 3 BLAS
+
+Inputs: A    - M-by-N matrix; on output, U
+        V    - (output) N-by-N matrix V
+        S    - (output) singular values in decreasing order, length N
+        work - workspace, nb-by-L with L >= 2*max(M,N) + 4*min(M,N); its
+               number of rows nb >= 1 is the number of Householder
+               transformations which are applied together (32 is a
+               suitable value)
+
+Return: success/error
+
+Notes:
+1) The matrix is reduced to bidiagonal form (gsl_linalg_bidiag_decomp()),
+U and V are formed from the Householder vectors in panels of nb, with the
+block reflectors of gsl_linalg_QR_T() and gsl_linalg_LQ_T(), and the
+implicit QR iteration is applied to the bidiagonal matrix, its rotations
+being accumulated in U and V
+
+2) For M < N, see gsl_linalg_SV_decomp()
+*/
+
+int
+gsl_linalg_SV_decomp2 (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_matrix * work)
+{
+  const size_t M = A->size1;
+  const size_t N = A->size2;
+
+  if (V->size1 != N)
     {
-      double S_max = gsl_vector_get (S, i);
-      size_t i_max = i;
-      
-      for (j = i + 1; j < K; j++)
-        {
-          double Sj = gsl_vector_get (S, j);
-          
-          if (Sj > S_max)
-            {
-              S_max = Sj;
-              i_max = j;
-            }
-        }
-      
-      if (i_max != i)
-        {
-          /* swap eigenvalues */
-          gsl_vector_swap_elements (S, i, i_max);
-          
-          /* swap eigenvectors */
-          gsl_matrix_swap_columns (A, i, i_max);
-          gsl_matrix_swap_columns (V, i, i_max);
-        }
+      GSL_ERROR ("square matrix V must match second dimension of matrix A", GSL_EBADLEN);
     }
-  
-  return GSL_SUCCESS;
+  else if (V->size1 != V->size2)
+    {
+      GSL_ERROR ("matrix V must be square", GSL_ENOTSQR);
+    }
+  else if (S->size != N)
+    {
+      GSL_ERROR ("length of vector S must match second dimension of matrix A", GSL_EBADLEN);
+    }
+  else if (work->size1 == 0 || work->size2 < 2 * GSL_MAX (M, N) + 4 * GSL_MIN (M, N))
+    {
+      GSL_ERROR ("workspace must be nb-by-L with L >= 2*max(M,N) + 4*min(M,N)", GSL_EBADLEN);
+    }
+  else if (M < N)
+    {
+      return svd_wide (A, work, V, S, NULL, SVD_GOLUB_REINSCH2);
+    }
+  else if (N == 1)
+    {
+      svd_column (A, V, S);
+      return GSL_SUCCESS;
+    }
+  else if (N < SVD_BLOCK_MIN)
+    {
+      gsl_vector_view f = gsl_matrix_subrow (work, 0, 0, N - 1);
+
+      return svd_decomp_tall (A, V, S, &f.vector, NULL);
+    }
+  else
+    {
+      /* the superdiagonal, after the workspace of svd_bidiag_blocked() */
+      const size_t nbe = GSL_MIN (work->size1, N);
+      gsl_vector_view f = gsl_matrix_subrow (work, 0, 2 * nbe + 3 * N, N - 1);
+
+      return svd_decomp_tall (A, V, S, &f.vector, work);
+    }
 }
 
 
@@ -1235,6 +1267,252 @@ gsl_linalg_SV_decomp_jacobi (gsl_matrix * A, gsl_matrix * Q, gsl_vector * S)
  *                 INTERNAL ROUTINES                     *
  *********************************************************/
 
+/* SVD of a column vector (N = 1): S = || a ||, U = a / || a ||, V = 1 */
+static void
+svd_column (gsl_matrix * A, gsl_matrix * V, gsl_vector * S)
+{
+  gsl_vector_view column = gsl_matrix_column (A, 0);
+  const double norm = gsl_blas_dnrm2 (&column.vector);
+
+  gsl_vector_set (S, 0, norm);
+  gsl_matrix_set (V, 0, 0, 1.0);
+
+  if (norm != 0.0)
+    gsl_blas_dscal (1.0 / norm, &column.vector);
+}
+
+/*
+svd_decomp_tall()
+  SVD of an M-by-N matrix, M >= N >= 2 (gsl_linalg_SV_decomp(),
+gsl_linalg_SV_decomp2())
+
+Inputs: A    - M-by-N matrix; on output, U
+        V    - (output) N-by-N matrix V
+        S    - (output) singular values in decreasing order
+        f    - workspace, length N-1
+        work - workspace of svd_bidiag_blocked(), or NULL: U and V are then
+               formed one Householder transformation at a time
+               (gsl_linalg_bidiag_unpack2())
+*/
+
+static int
+svd_decomp_tall (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_vector * f, gsl_matrix * work)
+{
+  const size_t N = A->size2;
+  int status;
+  size_t i, j;
+
+  /* bidiagonalize matrix A, unpack A into U S V */
+  if (work == NULL)
+    {
+      status = gsl_linalg_bidiag_decomp (A, S, f);
+      if (status)
+        return status;
+
+      status = gsl_linalg_bidiag_unpack2 (A, S, f, V);
+    }
+  else
+    {
+      status = svd_bidiag_blocked (A, V, S, f, work);
+    }
+
+  if (status)
+    return status;
+
+  status = svd_bidiag_iterate (S, f, A, V, NULL, NULL);
+  if (status)
+    return status;
+
+  /* Make singular values positive by reflections if necessary */
+  for (j = 0; j < N; j++)
+    {
+      const double Sj = gsl_vector_get (S, j);
+
+      if (Sj < 0.0)
+        {
+          gsl_vector_view vj = gsl_matrix_column (V, j);
+
+          gsl_vector_scale (&vj.vector, -1.0);
+          gsl_vector_set (S, j, -Sj);
+        }
+    }
+
+  /* Sort singular values into decreasing order */
+  for (i = 0; i < N; i++)
+    {
+      double S_max = gsl_vector_get (S, i);
+      size_t i_max = i;
+
+      for (j = i + 1; j < N; j++)
+        {
+          const double Sj = gsl_vector_get (S, j);
+
+          if (Sj > S_max)
+            {
+              S_max = Sj;
+              i_max = j;
+            }
+        }
+
+      if (i_max != i)
+        {
+          /* swap eigenvalues */
+          gsl_vector_swap_elements (S, i, i_max);
+
+          /* swap eigenvectors */
+          gsl_matrix_swap_columns (A, i, i_max);
+          gsl_matrix_swap_columns (V, i, i_max);
+        }
+    }
+
+  return GSL_SUCCESS;
+}
+
+/*
+svd_bidiag_blocked()
+  Bidiagonalization A = U B V^T of an M-by-N matrix, M >= N >= 2, with U
+and V formed from the Householder vectors with Level 3 BLAS
+
+Inputs: A    - M-by-N matrix; on output, U (M-by-N)
+        V    - (output) N-by-N matrix V
+        S    - (output) diagonal of B, length N
+        f    - (output) superdiagonal of B, length N-1 (may be part of the
+               first row of work, from column 2*nb + 3*N)
+        work - workspace, nb-by-L with L >= 2*nb + 3*N, where nb is
+               min(work->size1, N): columns 0 to nb-1 hold the triangular
+               factor T of a panel, nb to 2*nb-1 a second nb-by-nb matrix,
+               2*nb to 2*nb+N-1 the workspace of the block reflector, and
+               the first row from column 2*nb+N the Householder scalars
+
+Notes:
+1) V = diag(1, V'), where V' = H_0 H_1 ... is the Q^T of the LQ
+decomposition of which the rows of A(0:N-1,1:N) hold the Householder
+vectors: V' is accumulated from the last panel of nb rows,
+V'(j:,j:) := Q_j^T V'(j:,j:) (gsl_linalg_LQ_T(), gsl_linalg_LQ_QTmat_r())
+
+2) U is formed in place, as the Q of a QR decomposition, from the last
+panel of nb columns: with the panel's block reflector Q_j = I - Y T Y^T,
+Y = [ Y1 ; Y2 ] (Y1 unit lower triangular), the columns on the right are
+[ 0 ; Q' ] := Q_j [ 0 ; Q' ], and the panel's own columns are
+
+  Q_j [ I ; 0 ] = [ I - Y1 W ; -Y2 W ],   W = T Y1^T (upper triangular)
+*/
+
+static int
+svd_bidiag_blocked (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_vector * f, gsl_matrix * work)
+{
+  const size_t M = A->size1;
+  const size_t N = A->size2;
+  const size_t Np = N - 1;                       /* number of Householder vectors of V */
+  const size_t nb = GSL_MIN (work->size1, N);
+  gsl_vector_view tU = gsl_matrix_subrow (work, 0, 2 * nb + N, N);
+  gsl_vector_view tV = gsl_matrix_subrow (work, 0, 2 * nb + 2 * N, N - 1);
+  int status;
+  size_t i, j;
+
+  status = gsl_linalg_bidiag_decomp (A, &tU.vector, &tV.vector);
+  if (status)
+    return status;
+
+  /* V */
+  gsl_matrix_set_identity (V);
+
+  j = ((Np - 1) / nb) * nb;   /* first row of the last panel */
+
+  for (;;)
+    {
+      const size_t b = GSL_MIN (nb, Np - j);
+      const size_t n = Np - j;
+      gsl_matrix_const_view Y = gsl_matrix_const_submatrix (A, j, j + 1, b, n);
+      gsl_vector_const_view tau = gsl_vector_const_subvector (&tV.vector, j, b);
+      gsl_matrix_view T = gsl_matrix_submatrix (work, 0, 0, b, b);
+      gsl_matrix_view W = gsl_matrix_submatrix (work, 0, 2 * nb, b, n);
+      gsl_matrix_view Vj = gsl_matrix_submatrix (V, j + 1, j + 1, n, n);
+
+      status = gsl_linalg_LQ_T (&Y.matrix, &tau.vector, &T.matrix);
+      if (status)
+        return status;
+
+      status = gsl_linalg_LQ_QTmat_r (&Y.matrix, &T.matrix, &Vj.matrix, &W.matrix);
+      if (status)
+        return status;
+
+      if (j == 0)
+        break;
+
+      j -= nb;
+    }
+
+  /* diagonal and superdiagonal of B */
+  for (i = 0; i < N; i++)
+    gsl_vector_set (S, i, gsl_matrix_get (A, i, i));
+
+  for (i = 0; i + 1 < N; i++)
+    gsl_vector_set (f, i, gsl_matrix_get (A, i, i + 1));
+
+  /* U, in place */
+  j = ((N - 1) / nb) * nb;    /* first column of the last panel */
+
+  for (;;)
+    {
+      const size_t b = GSL_MIN (nb, N - j);
+      const size_t m = M - j;
+      const size_t nc = N - j - b;
+      gsl_matrix_view Y = gsl_matrix_submatrix (A, j, j, m, b);
+      gsl_matrix_view Y1 = gsl_matrix_submatrix (A, j, j, b, b);
+      gsl_vector_const_view tau = gsl_vector_const_subvector (&tU.vector, j, b);
+      gsl_matrix_view T = gsl_matrix_submatrix (work, 0, 0, b, b);
+      gsl_matrix_view W = gsl_matrix_submatrix (work, 0, nb, b, b);
+      size_t k;
+
+      status = gsl_linalg_QR_T (&Y.matrix, &tau.vector, &T.matrix);
+      if (status)
+        return status;
+
+      /* columns on the right: [ 0 ; Q' ] := Q_j [ 0 ; Q' ] */
+      if (nc > 0)
+        {
+          gsl_matrix_view C = gsl_matrix_submatrix (A, j, j + b, m, nc);
+          gsl_matrix_view C1 = gsl_matrix_submatrix (A, j, j + b, b, nc);
+          gsl_matrix_view Wc = gsl_matrix_submatrix (work, 0, 2 * nb, b, nc);
+
+          gsl_matrix_set_zero (&C1.matrix);
+
+          status = gsl_linalg_QR_Qmat_r (&Y.matrix, &T.matrix, &C.matrix, &Wc.matrix);
+          if (status)
+            return status;
+        }
+
+      /* W = T Y1^T */
+      gsl_matrix_set_zero (&W.matrix);
+      gsl_matrix_tricpy (CblasUpper, CblasNonUnit, &W.matrix, &T.matrix);
+      gsl_blas_dtrmm (CblasRight, CblasLower, CblasTrans, CblasUnit, 1.0, &Y1.matrix, &W.matrix);
+
+      /* Y2 := -Y2 W */
+      if (m > b)
+        {
+          gsl_matrix_view Y2 = gsl_matrix_submatrix (A, j + b, j, m - b, b);
+          gsl_blas_dtrmm (CblasRight, CblasUpper, CblasNoTrans, CblasNonUnit, -1.0, &W.matrix, &Y2.matrix);
+        }
+
+      /* Y1 := I - Y1 W */
+      gsl_blas_dtrmm (CblasLeft, CblasLower, CblasNoTrans, CblasUnit, 1.0, &Y1.matrix, &W.matrix);
+
+      for (i = 0; i < b; i++)
+        {
+          for (k = 0; k < b; k++)
+            gsl_matrix_set (&Y1.matrix, i, k, ((i == k) ? 1.0 : 0.0) - gsl_matrix_get (&W.matrix, i, k));
+        }
+
+      if (j == 0)
+        break;
+
+      j -= nb;
+    }
+
+  return GSL_SUCCESS;
+}
+
 /*
 svd_values_onestage()
   gsl_linalg_SV_values() with the one-stage bidiagonalization
@@ -1548,12 +1826,13 @@ basis of the null space of A from the QR decomposition of U'.
 
 Inputs: A      - on input, M-by-N matrix; on output, U in its first M
                  columns and zero in the others
-        X      - workspace of SVD_MODIFIED, N-by-N; otherwise NULL
+        X      - workspace of SVD_MODIFIED, N-by-N; workspace of
+                 gsl_linalg_SV_decomp2() for SVD_GOLUB_REINSCH2; otherwise NULL
         V      - (output) N-by-N orthogonal matrix
         S      - (output) singular values, length N; S_i = 0 for i >= M
         work   - workspace of SVD_GOLUB_REINSCH and SVD_MODIFIED, length N;
                  otherwise NULL
-        method - SVD_GOLUB_REINSCH, SVD_MODIFIED or SVD_JACOBI
+        method - SVD_GOLUB_REINSCH, SVD_GOLUB_REINSCH2, SVD_MODIFIED or SVD_JACOBI
 
 Return: success/error
 
@@ -1591,6 +1870,10 @@ svd_wide (gsl_matrix * A, gsl_matrix * X, gsl_matrix * V, gsl_vector * S,
     {
       gsl_vector_view w = gsl_vector_subvector (work, 0, M);
       status = gsl_linalg_SV_decomp (&AT.matrix, &U.matrix, &s.vector, &w.vector);
+    }
+  else if (method == SVD_GOLUB_REINSCH2)
+    {
+      status = gsl_linalg_SV_decomp2 (&AT.matrix, &U.matrix, &s.vector, X);
     }
   else if (method == SVD_MODIFIED)
     {

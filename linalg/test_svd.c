@@ -737,3 +737,142 @@ test_SVc_values(gsl_rng * r)
 
   return s;
 }
+
+/*
+ * gsl_linalg_SV_decomp2() with panels of nb Householder transformations:
+ * U^T U = I, V^T V = I, U S V^T = A, and the singular values, decreasing
+ * and non-negative, are those of gsl_linalg_SV_values()
+ */
+static int
+test_SV_decomp2_eps(const gsl_matrix * A, const size_t nb, const double eps, const char * what)
+{
+  int s = 0;
+  const size_t M = A->size1;
+  const size_t N = A->size2;
+  const size_t K = GSL_MIN(M, N);
+  gsl_matrix * U = gsl_matrix_alloc(M, N);
+  gsl_matrix * V = gsl_matrix_alloc(N, N);
+  gsl_vector * S = gsl_vector_alloc(N);
+  gsl_matrix * work = gsl_matrix_alloc(nb, 2 * GSL_MAX(M, N) + 4 * GSL_MIN(M, N));
+  gsl_matrix * US = gsl_matrix_alloc(M, N);
+  gsl_matrix * A1 = gsl_matrix_alloc(M, N);
+  gsl_matrix * UU = gsl_matrix_alloc(K, K);
+  gsl_matrix * IK = gsl_matrix_alloc(K, K);
+  gsl_matrix * VV = gsl_matrix_alloc(N, N);
+  gsl_matrix * IN = gsl_matrix_alloc(N, N);
+  gsl_matrix_view U1 = gsl_matrix_submatrix(U, 0, 0, M, K);
+  char desc[128];
+  size_t i;
+
+  sprintf(desc, "SV_decomp2 %s (%lu,%lu) nb=%lu", what, (unsigned long) M, (unsigned long) N, (unsigned long) nb);
+
+  gsl_matrix_memcpy(U, A);
+  s += gsl_linalg_SV_decomp2(U, V, S, work);
+
+  for (i = 0; i < N; ++i)
+    {
+      const double Si = gsl_vector_get(S, i);
+
+      gsl_test(!(Si >= 0.0) || (i > 0 && Si > gsl_vector_get(S, i - 1)), "%s S[%lu] = %g ordered", desc, (unsigned long) i, Si);
+    }
+
+  /* singular values, against the routine which does not compute the vectors */
+  {
+    const size_t Mt = GSL_MAX(M, N);
+    gsl_matrix * At = gsl_matrix_alloc(Mt, K);
+    gsl_vector * S2 = gsl_vector_alloc(K);
+    gsl_matrix * w2 = gsl_matrix_alloc(4, 2 * K + GSL_MAX(2 * K, Mt));
+
+    if (M >= N)
+      gsl_matrix_memcpy(At, A);
+    else
+      gsl_matrix_transpose_memcpy(At, A);
+
+    s += gsl_linalg_SV_values(At, NULL, NULL, S2, w2);
+
+    for (i = 0; i < K; ++i)
+      gsl_test_abs(gsl_vector_get(S, i), gsl_vector_get(S2, i), eps * GSL_MAX(gsl_vector_get(S2, 0), 1.0),
+                   "%s S[%lu]", desc, (unsigned long) i);
+
+    gsl_matrix_free(At);
+    gsl_vector_free(S2);
+    gsl_matrix_free(w2);
+  }
+
+  gsl_matrix_set_identity(IK);
+  gsl_matrix_set_identity(IN);
+
+  /* the first min(M,N) columns of U are orthonormal (the others are zero for M < N) */
+  if (gsl_vector_get(S, K - 1) > 1.0e-8 * gsl_vector_get(S, 0))
+    {
+      gsl_blas_dgemm(CblasTrans, CblasNoTrans, 1.0, &U1.matrix, &U1.matrix, 0.0, UU);
+      s += test_matrix_normwise(UU, IK, eps, desc, " U^T U");
+    }
+
+  gsl_blas_dgemm(CblasTrans, CblasNoTrans, 1.0, V, V, 0.0, VV);
+  s += test_matrix_normwise(VV, IN, eps, desc, " V^T V");
+
+  gsl_matrix_memcpy(US, U);
+  for (i = 0; i < N; ++i)
+    {
+      gsl_vector_view c = gsl_matrix_column(US, i);
+      gsl_vector_scale(&c.vector, gsl_vector_get(S, i));
+    }
+
+  gsl_blas_dgemm(CblasNoTrans, CblasTrans, 1.0, US, V, 0.0, A1);
+
+  if (gsl_vector_get(S, 0) > 0.0)
+    s += test_matrix_normwise(A1, A, eps, desc, " U S V^T");
+
+  gsl_matrix_free(U);
+  gsl_matrix_free(V);
+  gsl_vector_free(S);
+  gsl_matrix_free(work);
+  gsl_matrix_free(US);
+  gsl_matrix_free(A1);
+  gsl_matrix_free(UU);
+  gsl_matrix_free(IK);
+  gsl_matrix_free(VV);
+  gsl_matrix_free(IN);
+
+  return s;
+}
+
+static int
+test_SV_decomp2(gsl_rng * r)
+{
+  int s = 0;
+  const size_t Ms[] = { 1, 2, 3, 5, 9, 20, 47, 48, 53, 65, 70, 96, 130, 64, 40, 150 };
+  const size_t Ns[] = { 1, 2, 2, 5, 4, 20, 47, 48, 49, 65, 66, 96, 100, 90, 70, 150 };
+  const size_t nbs[] = { 1, 3, 7, 32, 200 };
+  size_t k, l, i;
+
+  for (k = 0; k < sizeof(Ms) / sizeof(Ms[0]); ++k)
+    {
+      const size_t M = Ms[k], N = Ns[k];
+      const double eps = 1.0e3 * GSL_MAX(M, N) * GSL_DBL_EPSILON;
+      gsl_matrix * A = gsl_matrix_alloc(M, N);
+
+      for (l = 0; l < sizeof(nbs) / sizeof(nbs[0]); ++l)
+        {
+          create_random_matrix(A, r);
+          s += test_SV_decomp2_eps(A, nbs[l], eps, "random");
+
+          /* rank deficient: last column = sum of the first two */
+          if (N > 2 && M > 2)
+            {
+              for (i = 0; i < M; ++i)
+                gsl_matrix_set(A, i, N - 1, gsl_matrix_get(A, i, 0) + gsl_matrix_get(A, i, 1));
+
+              s += test_SV_decomp2_eps(A, nbs[l], eps, "rank deficient");
+            }
+        }
+
+      gsl_matrix_set_zero(A);
+      s += test_SV_decomp2_eps(A, 5, eps, "zero matrix");
+
+      gsl_matrix_free(A);
+    }
+
+  return s;
+}

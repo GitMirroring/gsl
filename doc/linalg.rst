@@ -362,6 +362,18 @@ critical applications.
    faster than :func:`gsl_linalg_QR_QTmat` and :func:`gsl_linalg_QR_matQ`,
    which apply one Householder transformation at a time.
 
+.. function:: int gsl_linalg_QR_T (const gsl_matrix * QR, const gsl_vector * tau, gsl_matrix * T)
+              int gsl_linalg_complex_QR_T (const gsl_matrix_complex * QR, const gsl_vector_complex * tau, gsl_matrix_complex * T)
+
+   These functions compute the matrix :data:`T` of the block reflector for
+   a decomposition (:data:`QR`, :data:`tau`) computed by
+   :func:`gsl_linalg_QR_decomp` or :func:`gsl_linalg_complex_QR_decomp`,
+   which stores one scalar per Householder transformation. The
+   decomposition (:data:`QR`, :data:`T`) can then be used with the
+   functions of this section, for example to apply :math:`Q` to a matrix
+   with Level 3 BLAS. :data:`T` is :math:`nb`-by-:math:`N` with
+   :math:`1 \le nb \le N`, as for :func:`gsl_linalg_QR_decomp_r`.
+
 .. function:: int gsl_linalg_QR_unpack_r (const gsl_matrix * QR, const gsl_matrix * T, gsl_matrix * Q, gsl_matrix * R)
               int gsl_linalg_complex_QR_unpack_r (const gsl_matrix_complex * QR, const gsl_matrix_complex * T, gsl_matrix_complex * Q, gsl_matrix_complex * R)
 
@@ -1140,6 +1152,14 @@ of :data:`A` above the diagonal, and an upper triangular matrix :math:`T`:
    :func:`gsl_linalg_QR_decomp_r`; this needs less memory and is faster for
    larger matrices. The functions below accept either form.
 
+.. function:: int gsl_linalg_LQ_T (const gsl_matrix * LQ, const gsl_vector * tau, gsl_matrix * T)
+
+   This function computes the matrix :data:`T` of the block reflector for
+   a decomposition (:data:`LQ`, :data:`tau`) computed by
+   :func:`gsl_linalg_LQ_decomp`, :math:`M \le N`, so that it can be used
+   with the functions below. :data:`T` is :math:`nb`-by-:math:`M` with
+   :math:`1 \le nb \le M`.
+
 .. function:: int gsl_linalg_LQ_lssolve_r (const gsl_matrix * LQ, const gsl_matrix * T, const gsl_vector * b, gsl_vector * x, gsl_vector * work)
               int gsl_linalg_complex_LQ_lssolve_r (const gsl_matrix_complex * LQ, const gsl_matrix_complex * T, const gsl_vector_complex * b, gsl_vector_complex * x, gsl_vector_complex * work)
 
@@ -1476,6 +1496,22 @@ solution of an underdetermined system.
    :data:`work`.
 
    This routine uses the Golub-Reinsch SVD algorithm.  
+
+.. function:: int gsl_linalg_SV_decomp2 (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_matrix * work)
+
+   This function computes the same decomposition as
+   :func:`gsl_linalg_SV_decomp`, with a workspace matrix :data:`work` of
+   dimension :math:`nb`-by-:math:`L`,
+   :math:`L \ge 2 \max(M,N) + 4 \min(M,N)`. Its number of rows
+   :math:`nb \ge 1` is the number of Householder transformations which are
+   applied together with Level 3 BLAS when the matrices :math:`U` and
+   :math:`V` are formed; 32 is a suitable value.
+
+   :func:`gsl_linalg_SV_decomp` calls this function with a workspace which
+   it allocates (for :math:`N \ge 48`; smaller matrices need none), so the
+   two give the same results. Use this function to avoid the allocation,
+   for example when many matrices of the same size are decomposed, or to
+   choose :math:`nb`.
 
 .. function:: int gsl_linalg_SV_decomp_mod (gsl_matrix * A, gsl_matrix * X, gsl_matrix * V, gsl_vector * S, gsl_vector * work)
 

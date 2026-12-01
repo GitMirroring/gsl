@@ -1033,3 +1033,96 @@ test_LQ_r(gsl_rng * r)
 
   return s;
 }
+
+/*
+ * gsl_linalg_LQ_T(): Q B and B Q^T from (LQ, T), with T computed from a
+ * decomposition of gsl_linalg_LQ_decomp() with panels of nb rows, against
+ * products with the Q of gsl_linalg_LQ_unpack()
+ */
+static int
+test_LQ_T_eps(const gsl_matrix * A, const size_t nb, const double eps, gsl_rng * r)
+{
+  int s = 0;
+  const size_t M = A->size1;
+  const size_t N = A->size2;
+  const size_t K = 3;
+  gsl_matrix * LQ = gsl_matrix_alloc(M, N);
+  gsl_matrix * T = gsl_matrix_calloc(nb, M);
+  gsl_matrix * Q = gsl_matrix_alloc(N, N);
+  gsl_matrix * L = gsl_matrix_alloc(M, N);
+  gsl_matrix * B = gsl_matrix_alloc(N, K);
+  gsl_matrix * B1 = gsl_matrix_alloc(N, K);
+  gsl_matrix * B2 = gsl_matrix_alloc(N, K);
+  gsl_matrix * C = gsl_matrix_alloc(K, N);
+  gsl_matrix * C1 = gsl_matrix_alloc(K, N);
+  gsl_matrix * C2 = gsl_matrix_alloc(K, N);
+  gsl_matrix * work = gsl_matrix_alloc(M, K);
+  gsl_vector * tau = gsl_vector_alloc(M);
+  char desc[128];
+
+  sprintf(desc, "LQ_T (%lu,%lu) nb=%lu", (unsigned long) M, (unsigned long) N, (unsigned long) nb);
+
+  create_random_matrix(B, r);
+  create_random_matrix(C, r);
+
+  gsl_matrix_memcpy(LQ, A);
+  s += gsl_linalg_LQ_decomp(LQ, tau);
+  s += gsl_linalg_LQ_T(LQ, tau, T);
+  s += gsl_linalg_LQ_unpack(LQ, tau, Q, L);
+
+  gsl_matrix_memcpy(B1, B);
+  s += gsl_linalg_LQ_Qmat_r(LQ, T, B1, work);
+  gsl_blas_dgemm(CblasNoTrans, CblasNoTrans, 1.0, Q, B, 0.0, B2);
+  s += test_matrix_normwise(B1, B2, eps, desc, " Q B");
+
+  gsl_matrix_memcpy(C1, C);
+  s += gsl_linalg_LQ_matQT_r(LQ, T, C1, work);
+  gsl_blas_dgemm(CblasNoTrans, CblasTrans, 1.0, C, Q, 0.0, C2);
+  s += test_matrix_normwise(C1, C2, eps, desc, " C Q^T");
+
+  gsl_matrix_free(LQ);
+  gsl_matrix_free(T);
+  gsl_matrix_free(Q);
+  gsl_matrix_free(L);
+  gsl_matrix_free(B);
+  gsl_matrix_free(B1);
+  gsl_matrix_free(B2);
+  gsl_matrix_free(C);
+  gsl_matrix_free(C1);
+  gsl_matrix_free(C2);
+  gsl_matrix_free(work);
+  gsl_vector_free(tau);
+
+  return s;
+}
+
+static int
+test_LQ_T(gsl_rng * r)
+{
+  int s = 0;
+  const size_t nbs[] = { 1, 2, 3, 5, 8 };
+  size_t M, N, k;
+
+  for (N = 1; N <= 24; ++N)
+    {
+      for (M = 1; M <= N; ++M)
+        {
+          const double eps = 1.0e3 * N * GSL_DBL_EPSILON;
+          gsl_matrix * A = gsl_matrix_alloc(M, N);
+
+          create_random_matrix(A, r);
+
+          s += test_LQ_T_eps(A, M, eps, r);
+
+          for (k = 0; k < sizeof(nbs) / sizeof(nbs[0]); ++k)
+            {
+              if (nbs[k] < M)
+                s += test_LQ_T_eps(A, nbs[k], eps, r);
+            }
+
+          gsl_matrix_free(A);
+        }
+    }
+
+  return s;
+}

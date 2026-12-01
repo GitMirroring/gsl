@@ -870,6 +870,110 @@ gsl_linalg_complex_QR_matQH_r(const gsl_matrix_complex * QR, const gsl_matrix_co
     }
 }
 
+/*
+gsl_linalg_complex_QR_T()
+  Compute the block reflector matrix T of a QR decomposition computed by
+gsl_linalg_complex_QR_decomp(), so that the decomposition can be used with the
+functions which take (QR, T): gsl_linalg_complex_QR_QHmat_r() etc.
+
+Inputs: QR  - QR decomposition from gsl_linalg_complex_QR_decomp(), M-by-N, M >= N
+        tau - Householder scalars, length N
+        T   - (output) block reflector matrix, nb-by-N with 1 <= nb <= N:
+              the triangular factors T_j of the panels of nb columns, in
+              T(0:b-1,j:j+b-1) (with nb = N, the N-by-N upper triangular T
+              of Q = I - V T V^H)
+
+Return: success/error
+
+Notes:
+1) For a panel with Householder vectors v_0, ..., v_{b-1} and
+Q = H_0 ... H_{b-1}, H_i = I - tau_i v_i v_i^H,
+
+  T(i,i) = tau_i,   T(0:i-1,i) = -tau_i T(0:i-1,0:i-1) V(:,0:i-1)^H v_i
+
+(LAPACK ZLARFT)
+*/
+
+int
+gsl_linalg_complex_QR_T (const gsl_matrix_complex * QR, const gsl_vector_complex * tau,
+                         gsl_matrix_complex * T)
+{
+  const size_t M = QR->size1;
+  const size_t N = QR->size2;
+
+  if (M < N)
+    {
+      GSL_ERROR ("M must be >= N", GSL_EBADLEN);
+    }
+  else if (tau->size != N)
+    {
+      GSL_ERROR ("size of tau must be N", GSL_EBADLEN);
+    }
+  else if (T->size1 == 0 || T->size1 > N || T->size2 != N)
+    {
+      GSL_ERROR ("T matrix must be nb-by-N with 1 <= nb <= N", GSL_EBADLEN);
+    }
+  else
+    {
+      const size_t nb = T->size1;
+      size_t j, i;
+
+      for (j = 0; j < N; j += nb)
+        {
+          const size_t b = GSL_MIN (nb, N - j);
+          const size_t m = M - j;                  /* rows of the panel */
+          gsl_matrix_complex_const_view V = gsl_matrix_complex_const_submatrix(QR, j, j, m, b);
+          gsl_matrix_complex_view Tj = gsl_matrix_complex_submatrix(T, 0, j, b, b);
+
+          for (i = 0; i < b; ++i)
+            {
+              const gsl_complex ti = gsl_vector_complex_get(tau, j + i);
+
+              if (i > 0)
+                {
+                  gsl_vector_complex_view t = gsl_matrix_complex_subcolumn(&Tj.matrix, i, 0, i);
+
+                  if (GSL_REAL(ti) == 0.0 && GSL_IMAG(ti) == 0.0)
+                    {
+                      gsl_vector_complex_set_zero(&t.vector);
+                    }
+                  else
+                    {
+                      gsl_vector_complex_const_view r = gsl_matrix_complex_const_subrow(&V.matrix, i, 0, i);
+                      gsl_matrix_complex_const_view T0 = gsl_matrix_complex_const_submatrix(&Tj.matrix, 0, 0, i, i);
+
+                      size_t k;
+
+                      /* t := V(i:m,0:i)^H v_i, with v_i = [ 1 ; V(i+1:m,i) ] */
+                      for (k = 0; k < i; ++k)
+                        gsl_vector_complex_set(&t.vector, k,
+                                               gsl_complex_conjugate(gsl_vector_complex_get(&r.vector, k)));
+
+                      if (i + 1 < m)
+                        {
+                          gsl_matrix_complex_const_view V2 =
+                            gsl_matrix_complex_const_submatrix(&V.matrix, i + 1, 0, m - i - 1, i);
+                          gsl_vector_complex_const_view v2 =
+                            gsl_matrix_complex_const_subcolumn(&V.matrix, i, i + 1, m - i - 1);
+
+                          gsl_blas_zgemv(CblasConjTrans, GSL_COMPLEX_ONE, &V2.matrix, &v2.vector,
+                                         GSL_COMPLEX_ONE, &t.vector);
+                        }
+
+                      /* t := -tau_i T(0:i,0:i) t */
+                      gsl_vector_complex_scale(&t.vector, gsl_complex_negative(ti));
+                      gsl_blas_ztrmv(CblasUpper, CblasNoTrans, CblasNonUnit, &T0.matrix, &t.vector);
+                    }
+                }
+
+              gsl_matrix_complex_set(&Tj.matrix, i, i, ti);
+            }
+        }
+
+      return GSL_SUCCESS;
+    }
+}
+
 /*********************************************************
  *                 INTERNAL ROUTINES                     *
  *********************************************************/

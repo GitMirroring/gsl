@@ -1573,3 +1573,104 @@ test_QR_U_blocked(gsl_rng * r)
 
   return s;
 }
+
+/*
+ * gsl_linalg_QR_T(): the block reflector matrix computed from a
+ * decomposition of gsl_linalg_QR_decomp(), with panels of nb columns, is that
+ * of gsl_linalg_QR_decomp_r(), which computes the same Householder vectors;
+ * and Q^T B from (QR, T) is that from (QR, tau)
+ */
+static int
+test_QR_T_eps(const gsl_matrix * A, const size_t nb, const double eps, gsl_rng * r)
+{
+  int s = 0;
+  const size_t M = A->size1;
+  const size_t N = A->size2;
+  const size_t K = 3;
+  gsl_matrix * QR = gsl_matrix_alloc(M, N);
+  gsl_matrix * QR2 = gsl_matrix_alloc(M, N);
+  gsl_matrix * T = gsl_matrix_calloc(nb, N);
+  gsl_matrix * T2 = gsl_matrix_calloc(nb, N);
+  gsl_matrix * B = gsl_matrix_alloc(M, K);
+  gsl_matrix * B1 = gsl_matrix_alloc(M, K);
+  gsl_matrix * B2 = gsl_matrix_alloc(M, K);
+  gsl_matrix * work = gsl_matrix_alloc(N, K);
+  gsl_vector * tau = gsl_vector_alloc(N);
+  char desc[128];
+  size_t i, j, k;
+
+  sprintf(desc, "QR_T (%lu,%lu) nb=%lu", (unsigned long) M, (unsigned long) N, (unsigned long) nb);
+
+  create_random_matrix(B, r);
+
+  gsl_matrix_memcpy(QR, A);
+  s += gsl_linalg_QR_decomp(QR, tau);
+  s += gsl_linalg_QR_T(QR, tau, T);
+
+  gsl_matrix_memcpy(QR2, A);
+  s += gsl_linalg_QR_decomp_r(QR2, T2);
+
+  /* the triangular factors of the panels (the other elements of T2 are workspace) */
+  for (j = 0; j < N; j += nb)
+    {
+      const size_t b = GSL_MIN(nb, N - j);
+
+      for (i = 0; i < b; ++i)
+        {
+          for (k = i; k < b; ++k)
+            {
+              gsl_test_abs(gsl_matrix_get(T, i, j + k), gsl_matrix_get(T2, i, j + k), eps,
+                           "%s T(%lu,%lu)", desc, (unsigned long) i, (unsigned long) (j + k));
+            }
+        }
+    }
+
+  gsl_matrix_memcpy(B1, B);
+  gsl_matrix_memcpy(B2, B);
+  s += gsl_linalg_QR_QTmat_r(QR, T, B1, work);
+  s += gsl_linalg_QR_QTmat(QR, tau, B2);
+  s += test_matrix_normwise(B1, B2, eps, desc, " Q^T B");
+
+  gsl_matrix_free(QR);
+  gsl_matrix_free(QR2);
+  gsl_matrix_free(T);
+  gsl_matrix_free(T2);
+  gsl_matrix_free(B);
+  gsl_matrix_free(B1);
+  gsl_matrix_free(B2);
+  gsl_matrix_free(work);
+  gsl_vector_free(tau);
+
+  return s;
+}
+
+static int
+test_QR_T(gsl_rng * r)
+{
+  int s = 0;
+  const size_t nbs[] = { 1, 2, 3, 5, 8 };
+  size_t M, N, k;
+
+  for (M = 1; M <= 24; ++M)
+    {
+      for (N = 1; N <= M; ++N)
+        {
+          const double eps = 1.0e3 * M * GSL_DBL_EPSILON;
+          gsl_matrix * A = gsl_matrix_alloc(M, N);
+
+          create_random_matrix(A, r);
+
+          s += test_QR_T_eps(A, N, eps, r);
+
+          for (k = 0; k < sizeof(nbs) / sizeof(nbs[0]); ++k)
+            {
+              if (nbs[k] < N)
+                s += test_QR_T_eps(A, nbs[k], eps, r);
+            }
+
+          gsl_matrix_free(A);
+        }
+    }
+
+  return s;
+}

@@ -3300,6 +3300,9 @@ main(void)
   gsl_test(test_QR_decomp_r(r),          "QR Decomposition (recursive)");
   gsl_test(test_QR_QTmat_r(r),           "QR QTmat (recursive)");
   gsl_test(test_QR_apply_r(r),           "QR apply Q (recursive)");
+  gsl_test(test_QR_T(r),                 "QR block reflector from tau");
+  gsl_test(test_QRc_T(r),                "Complex QR block reflector from tau");
+  gsl_test(test_LQ_T(r),                 "LQ block reflector from tau");
   gsl_test(test_QR_solve_r(r),           "QR Solve (recursive)");
   gsl_test(test_QR_lssolve_r(r),         "QR LS Solve (recursive)");
   gsl_test(test_QR_lssolvem_r(r),        "QR LS SolveM (recursive)");
@@ -3362,6 +3365,7 @@ main(void)
   gsl_test(test_SV_decomp_wide(r),       "SVD of wide matrices (M < N)");
   gsl_test(test_SV_values(r),            "SVD singular values only");
   gsl_test(test_SV_scaling(r),           "SVD of scaled matrices");
+  gsl_test(test_SV_decomp2(r),           "SVD with block reflectors");
   gsl_test(test_SVc_values(r),           "Complex SVD singular values only");
   gsl_test(test_bidiag_band(r),          "Reduction to band form (real and complex)");
   gsl_test(test_bidiag_band_decomp(r),   "Bidiagonalization of band matrices (real and complex)");

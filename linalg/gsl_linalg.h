@@ -206,6 +206,8 @@ gsl_linalg_SV_lssolve (const double lambda,
 
 int gsl_linalg_SV_leverage(const gsl_matrix *U, gsl_vector *h);
 
+int gsl_linalg_SV_decomp2 (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_matrix * work);
+
 int gsl_linalg_SV_values (gsl_matrix * A, gsl_matrix * B, gsl_matrix * C, gsl_vector * S, gsl_matrix * work);
 
 int gsl_linalg_complex_SV_values (gsl_matrix_complex * A, gsl_matrix_complex * B, gsl_matrix_complex * C,
@@ -345,6 +347,8 @@ int gsl_linalg_QR_unpack (const gsl_matrix * QR, const gsl_vector * tau, gsl_mat
 
 int gsl_linalg_QR_unpack_r(const gsl_matrix * QR, const gsl_matrix * T, gsl_matrix * Q, gsl_matrix * R);
 
+int gsl_linalg_QR_T (const gsl_matrix * QR, const gsl_vector * tau, gsl_matrix * T);
+
 int gsl_linalg_R_solve (const gsl_matrix * R, const gsl_vector * b, gsl_vector * x);
 
 int gsl_linalg_R_svx (const gsl_matrix * R, gsl_vector * x);
@@ -402,6 +406,9 @@ int gsl_linalg_complex_QR_unpack (const gsl_matrix_complex * QR, const gsl_vecto
 
 int gsl_linalg_complex_QR_unpack_r(const gsl_matrix_complex * QR, const gsl_matrix_complex * T,
                                    gsl_matrix_complex * Q, gsl_matrix_complex * R);
+
+int gsl_linalg_complex_QR_T (const gsl_matrix_complex * QR, const gsl_vector_complex * tau,
+                             gsl_matrix_complex * T);
 
 /* banded QR decomposition */
 
@@ -559,6 +566,8 @@ int gsl_linalg_LQ_QTvec(const gsl_matrix * LQ, const gsl_vector * tau, gsl_vecto
 /* recursive and blocked LQ decomposition */
 
 int gsl_linalg_LQ_decomp_r (gsl_matrix * A, gsl_matrix * T);
+
+int gsl_linalg_LQ_T (const gsl_matrix * LQ, const gsl_vector * tau, gsl_matrix * T);
 
 int gsl_linalg_LQ_lssolve_r (const gsl_matrix * LQ, const gsl_matrix * T, const gsl_vector * b,
                              gsl_vector * x, gsl_vector * work);

@@ -628,6 +628,100 @@ gsl_linalg_LQ_matQT_r (const gsl_matrix * LQ, const gsl_matrix * T, gsl_matrix *
     }
 }
 
+/*
+gsl_linalg_LQ_T()
+  Compute the block reflector matrix T of an LQ decomposition computed by
+gsl_linalg_LQ_decomp(), so that the decomposition can be used with the
+functions which take (LQ, T): gsl_linalg_LQ_QTmat_r() etc.
+
+Inputs: LQ  - LQ decomposition from gsl_linalg_LQ_decomp(), M-by-N, M <= N
+        tau - Householder scalars, length M
+        T   - (output) block reflector matrix, nb-by-M with 1 <= nb <= M:
+              the triangular factors T_j of the panels of nb rows, in
+              T(0:b-1,j:j+b-1) (with nb = M, the M-by-M upper triangular T
+              of Q^T = I - Y^T T Y)
+
+Return: success/error
+
+Notes:
+1) For a panel with Householder vectors y_0, ..., y_{b-1} (the rows of Y)
+and Q^T = H_0 ... H_{b-1}, H_i = I - tau_i y_i y_i^T,
+
+  T(i,i) = tau_i,   T(0:i-1,i) = -tau_i T(0:i-1,0:i-1) Y(0:i-1,:) y_i
+*/
+
+int
+gsl_linalg_LQ_T (const gsl_matrix * LQ, const gsl_vector * tau, gsl_matrix * T)
+{
+  const size_t M = LQ->size1;
+  const size_t N = LQ->size2;
+
+  if (M > N)
+    {
+      GSL_ERROR ("M must be <= N", GSL_EBADLEN);
+    }
+  else if (tau->size != M)
+    {
+      GSL_ERROR ("size of tau must be M", GSL_EBADLEN);
+    }
+  else if (T->size1 == 0 || T->size1 > M || T->size2 != M)
+    {
+      GSL_ERROR ("T matrix must be nb-by-M with 1 <= nb <= M", GSL_EBADLEN);
+    }
+  else
+    {
+      const size_t nb = T->size1;
+      size_t j, i;
+
+      for (j = 0; j < M; j += nb)
+        {
+          const size_t b = GSL_MIN (nb, M - j);
+          const size_t n = N - j;                  /* columns of the panel */
+          gsl_matrix_const_view Y = gsl_matrix_const_submatrix(LQ, j, j, b, n);
+          gsl_matrix_view Tj = gsl_matrix_submatrix(T, 0, j, b, b);
+
+          for (i = 0; i < b; ++i)
+            {
+              const double ti = gsl_vector_get(tau, j + i);
+
+              if (i > 0)
+                {
+                  gsl_vector_view t = gsl_matrix_subcolumn(&Tj.matrix, i, 0, i);
+
+                  if (ti == 0.0)
+                    {
+                      gsl_vector_set_zero(&t.vector);
+                    }
+                  else
+                    {
+                      gsl_vector_const_view c = gsl_matrix_const_subcolumn(&Y.matrix, i, 0, i);
+                      gsl_matrix_const_view T0 = gsl_matrix_const_submatrix(&Tj.matrix, 0, 0, i, i);
+
+                      /* t := Y(0:i,i:n) y_i, with y_i = [ 1 , Y(i,i+1:n) ] */
+                      gsl_vector_memcpy(&t.vector, &c.vector);
+
+                      if (i + 1 < n)
+                        {
+                          gsl_matrix_const_view Y2 = gsl_matrix_const_submatrix(&Y.matrix, 0, i + 1, i, n - i - 1);
+                          gsl_vector_const_view y2 = gsl_matrix_const_subrow(&Y.matrix, i, i + 1, n - i - 1);
+
+                          gsl_blas_dgemv(CblasNoTrans, 1.0, &Y2.matrix, &y2.vector, 1.0, &t.vector);
+                        }
+
+                      /* t := -tau_i T(0:i,0:i) t */
+                      gsl_vector_scale(&t.vector, -ti);
+                      gsl_blas_dtrmv(CblasUpper, CblasNoTrans, CblasNonUnit, &T0.matrix, &t.vector);
+                    }
+                }
+
+              gsl_matrix_set(&Tj.matrix, i, i, ti);
+            }
+        }
+
+      return GSL_SUCCESS;
+    }
+}
+
 /*********************************************************
  *                 INTERNAL ROUTINES                     *
  *********************************************************/

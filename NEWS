@@ -1,5 +1,7 @@
 * What is new in gsl-2.10:
 
+** gsl_linalg_SV_decomp is now faster for larger matrices
+
 ** add Level 3 BLAS matrix bidiagonalization to linalg module
 
 ** new recursive and blocked LQ decomposition with Level 3 BLAS

@@ -192,6 +192,82 @@ svd_rot_rows (gsl_matrix * C, const size_t p, const size_t q, const double c, co
     }
 }
 
+/*
+ * number of consecutive rotations of a QR step which are stored and then
+ * applied together to the columns of U and V (svd_rot_cols())
+ */
+#define SVD_ROT_CHUNK 64
+
+/*
+ * Apply the n rotations (c[j], s[j]) of the adjacent columns (k0+j, k0+j+1),
+ * j = 0, ..., n-1, to the matrix U: U <= U G_0 G_1 ... G_{n-1}. The rows
+ * of U are independent, so all the rotations are applied to one row before
+ * the next one; the elements of a row are adjacent in memory, while those
+ * of a column are a row apart. The result is the same, to the last bit,
+ * as that of applying one rotation at a time to two whole columns.
+ */
+static void
+svd_rot_cols (gsl_matrix * U, const size_t k0, const size_t n, const double * c, const double * s)
+{
+  if (U != NULL)
+    {
+      const size_t M = U->size1;
+      const size_t tda = U->tda;
+      size_t i = 0, j;
+
+      /*
+       * four rows at a time: the rotations of one row form a chain of
+       * dependent operations, and four independent chains are computed
+       * in the time of one
+       */
+      for (; i + 4 <= M; i += 4)
+        {
+          double * r0 = U->data + i * tda + k0;
+          double * r1 = r0 + tda;
+          double * r2 = r1 + tda;
+          double * r3 = r2 + tda;
+          double u0 = r0[0], u1 = r1[0], u2 = r2[0], u3 = r3[0];
+
+          for (j = 0; j < n; j++)
+            {
+              const double cj = c[j], sj = s[j];
+              const double q0 = r0[j + 1], q1 = r1[j + 1], q2 = r2[j + 1], q3 = r3[j + 1];
+
+              r0[j] = cj * u0 - sj * q0;
+              r1[j] = cj * u1 - sj * q1;
+              r2[j] = cj * u2 - sj * q2;
+              r3[j] = cj * u3 - sj * q3;
+
+              u0 = sj * u0 + cj * q0;
+              u1 = sj * u1 + cj * q1;
+              u2 = sj * u2 + cj * q2;
+              u3 = sj * u3 + cj * q3;
+            }
+
+          r0[n] = u0;
+          r1[n] = u1;
+          r2[n] = u2;
+          r3[n] = u3;
+        }
+
+      for (; i < M; i++)
+        {
+          double * row = U->data + i * tda + k0;
+          double up = row[0];
+
+          for (j = 0; j < n; j++)
+            {
+              const double uq = row[j + 1];
+
+              row[j] = c[j] * up - s[j] * uq;
+              up = s[j] * up + c[j] * uq;
+            }
+
+          row[n] = up;
+        }
+    }
+}
+
 static void
 svd2 (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matrix * C, gsl_matrix * D)
 {
@@ -462,13 +538,11 @@ chase_out_trailing_zero (gsl_vector * d, gsl_vector * f, gsl_matrix * V, gsl_mat
 static void
 qrstep (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matrix * C, gsl_matrix * D)
 {
-#if !USE_BLAS
-  const size_t M = (U != NULL) ? U->size1 : 0;
-  const size_t N = (V != NULL) ? V->size1 : 0;
-#endif
   const size_t n = d->size;
   double y, z;
   double ak, bk, zk, ap, bp, aq;
+  double cu[SVD_ROT_CHUNK], su[SVD_ROT_CHUNK], cv[SVD_ROT_CHUNK], sv[SVD_ROT_CHUNK];
+  size_t k0 = 0;   /* first rotation of the current chunk */
   size_t i, k;
 
   if (n == 1)
@@ -543,22 +617,9 @@ qrstep (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matr
 
       svd_rot_rows (D, k, k + 1, c, s);
 
-#ifdef USE_BLAS
-      if (V != NULL)
-      {
-        gsl_vector_view Vk = gsl_matrix_column(V,k);
-        gsl_vector_view Vkp1 = gsl_matrix_column(V,k+1);
-        gsl_blas_drot(&Vk.vector, &Vkp1.vector, c, -s);
-      }
-#else
-      for (i = 0; i < N; i++)
-        {
-          double Vip = gsl_matrix_get (V, i, k);
-          double Viq = gsl_matrix_get (V, i, k + 1);
-          gsl_matrix_set (V, i, k, c * Vip - s * Viq);
-          gsl_matrix_set (V, i, k + 1, s * Vip + c * Viq);
-        }
-#endif
+      /* the rotation of columns k, k+1 of V is stored, and applied below */
+      cv[k - k0] = c;
+      sv[k - k0] = s;
 
       /* compute B <= B G */
 
@@ -601,22 +662,17 @@ qrstep (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matr
 
       svd_rot_rows (C, k, k + 1, c, s);
 
-#ifdef USE_BLAS
-      if (U != NULL)
-      {
-        gsl_vector_view Uk = gsl_matrix_column(U,k);
-        gsl_vector_view Ukp1 = gsl_matrix_column(U,k+1);
-        gsl_blas_drot(&Uk.vector, &Ukp1.vector, c, -s);
-      }
-#else
-      for (i = 0; i < M; i++)
+      /* the rotation of columns k, k+1 of U is stored */
+      cu[k - k0] = c;
+      su[k - k0] = s;
+
+      /* apply the stored rotations of columns k0, ..., k+1 to V and U */
+      if (k - k0 + 1 == SVD_ROT_CHUNK || k == n - 2)
         {
-          double Uip = gsl_matrix_get (U, i, k);
-          double Uiq = gsl_matrix_get (U, i, k + 1);
-          gsl_matrix_set (U, i, k, c * Uip - s * Uiq);
-          gsl_matrix_set (U, i, k + 1, s * Uip + c * Uiq);
+          svd_rot_cols (V, k0, k - k0 + 1, cv, sv);
+          svd_rot_cols (U, k0, k - k0 + 1, cu, su);
+          k0 = k + 1;
         }
-#endif
 
       /* compute B <= G^T B */
 
