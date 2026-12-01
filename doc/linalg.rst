@@ -1586,7 +1586,7 @@ solution of an underdetermined system.
    on the singular vectors.
 
    The workspace :data:`work` is :math:`nb`-by-:math:`L` with
-   :math:`L \ge 2N + \max(2N, M, K_B, K_C)`, where :math:`K_B` and
+   :math:`L \ge 2N + \max(M + 2N + 2, K_B, K_C)`, where :math:`K_B` and
    :math:`K_C` are the numbers of columns of :data:`B` and :data:`C`. Its
    number of rows :math:`nb \ge 1` is the band width of the two-stage
    reduction; values of 16 to 32 are suitable.
@@ -2219,7 +2219,22 @@ and the size of :data:`V` is :math:`N`-by-:math:`N`.
    decomposition of :data:`A` from :func:`gsl_linalg_bidiag_decomp`, into
    the diagonal vector :data:`diag` and superdiagonal vector :data:`superdiag`.
 
-.. function:: int gsl_linalg_complex_bidiag_decomp (gsl_matrix_complex * A, gsl_vector_complex * tau_U, gsl_vector_complex * tau_V)
+.. function:: int gsl_linalg_bidiag_decomp2 (gsl_matrix * A, gsl_vector * tau_U, gsl_vector * tau_V, gsl_matrix * work)
+
+   This function computes the same decomposition as
+   :func:`gsl_linalg_bidiag_decomp`, with a workspace matrix :data:`work`
+   of dimension :math:`nb`-by-:math:`L`, :math:`L \ge M + N + 2`. The
+   matrix is reduced in panels of :math:`nb` columns and rows, within which
+   the transformations are accumulated and then applied to the rest of the
+   matrix with Level 3 BLAS (about half of the work). Values of 8 to 16
+   are suitable for :math:`nb`. Small matrices, and the last columns, are
+   reduced one transformation at a time.
+
+   :func:`gsl_linalg_bidiag_decomp` calls this function with a workspace
+   which it allocates, for :math:`N > 128`; the results agree up to
+   rounding errors.
+
+.. function:: int gsl_linalg_complex_bidiag_decomp (gsl_matrix_complex * A, gsl_vector_complex * tau_U, gsl_vector_complex * tau_V, gsl_matrix_complex * work)
 
    This function factorizes the complex :math:`M`-by-:math:`N` matrix
    :data:`A`, :math:`M \ge N`, into the form :math:`U B V^{\dagger}` with
@@ -2230,7 +2245,9 @@ and the size of :data:`V` is :math:`N`-by-:math:`N`.
    those of :math:`V` in the rows above the superdiagonal, in the form used
    by :func:`gsl_linalg_complex_LQ_decomp_r`; their scalars are stored in
    :data:`tau_U` (of length :math:`N`) and :data:`tau_V` (of length
-   :math:`N-1`).
+   :math:`N-1`). The workspace :data:`work` is a complex matrix of
+   dimension :math:`nb`-by-:math:`L`, :math:`L \ge M + N + 2`, as for
+   :func:`gsl_linalg_bidiag_decomp2`.
 
 .. function:: int gsl_linalg_complex_bidiag_unpack_B (const gsl_matrix_complex * A, gsl_vector * diag, gsl_vector * superdiag)
 

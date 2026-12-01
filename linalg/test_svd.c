@@ -335,7 +335,7 @@ test_SV_values_eps(const gsl_matrix * A, const gsl_matrix * B, const size_t nb, 
   gsl_vector * S2 = gsl_vector_alloc(N);
   gsl_matrix * UTB = gsl_matrix_alloc(N, K);
   gsl_matrix * VT = gsl_matrix_alloc(N, N);
-  gsl_matrix * wm = gsl_matrix_alloc(nb, 2 * N + GSL_MAX(2 * N, GSL_MAX(M, K)));
+  gsl_matrix * wm = gsl_matrix_alloc(nb, 2 * N + GSL_MAX(M + 2 * N + 2, K));
   double S0;
   size_t i, j;
 
@@ -553,7 +553,7 @@ test_SV_scaling(gsl_rng * r)
   gsl_vector * S0 = gsl_vector_alloc(N);
   gsl_vector * S = gsl_vector_alloc(N);
   gsl_vector * work = gsl_vector_alloc(N);
-  gsl_matrix * wm = gsl_matrix_alloc(2, 2 * N + GSL_MAX(2 * N, M));
+  gsl_matrix * wm = gsl_matrix_alloc(2, 4 * N + M + 2);
   size_t i, k;
   int method;
 
@@ -621,7 +621,7 @@ test_SVc_values_eps(const gsl_matrix_complex * A, const size_t nb, const double 
   gsl_matrix_complex * I = gsl_matrix_complex_alloc(N, N);
   gsl_matrix_complex * VV = gsl_matrix_complex_alloc(N, N);
   gsl_matrix_complex * SVH = gsl_matrix_complex_calloc(M, N);
-  gsl_matrix_complex * wm = gsl_matrix_complex_alloc(nb, 2 * N + GSL_MAX(2 * N, M));
+  gsl_matrix_complex * wm = gsl_matrix_complex_alloc(nb, 4 * N + M + 2);
   gsl_vector * S = gsl_vector_alloc(N);
   gsl_vector * S2 = gsl_vector_alloc(N);
   gsl_matrix * R = gsl_matrix_alloc(2 * M, 2 * N);
@@ -730,7 +730,7 @@ test_SVc_values_large(const size_t M, const size_t N, const size_t nb, gsl_rng *
   gsl_matrix_complex * C1 = gsl_matrix_complex_alloc(N, K);
   gsl_matrix_complex * UHB = gsl_matrix_complex_alloc(N, K);
   gsl_matrix_complex * VHC = gsl_matrix_complex_alloc(N, K);
-  gsl_matrix_complex * wv = gsl_matrix_complex_alloc(nb, 2 * N + GSL_MAX(2 * N, M));
+  gsl_matrix_complex * wv = gsl_matrix_complex_alloc(nb, 4 * N + M + 2);
   gsl_matrix_complex * wd = gsl_matrix_complex_alloc(32, 2 * M + 4 * N);
   gsl_vector * S = gsl_vector_alloc(N);
   gsl_vector * S1 = gsl_vector_alloc(N);
@@ -884,7 +884,7 @@ test_SV_decomp2_eps(const gsl_matrix * A, const size_t nb, const double eps, con
     const size_t Mt = GSL_MAX(M, N);
     gsl_matrix * At = gsl_matrix_alloc(Mt, K);
     gsl_vector * S2 = gsl_vector_alloc(K);
-    gsl_matrix * w2 = gsl_matrix_alloc(4, 2 * K + GSL_MAX(2 * K, Mt));
+    gsl_matrix * w2 = gsl_matrix_alloc(4, 4 * K + Mt + 2);
 
     if (M >= N)
       gsl_matrix_memcpy(At, A);
@@ -1025,7 +1025,7 @@ test_SVc_decomp_eps(const gsl_matrix_complex * A, const size_t nb, const double 
     const size_t Mt = GSL_MAX(M, N);
     gsl_matrix_complex * At = gsl_matrix_complex_alloc(Mt, K);
     gsl_vector * S2 = gsl_vector_alloc(K);
-    gsl_matrix_complex * w2 = gsl_matrix_complex_alloc(4, 2 * K + GSL_MAX(2 * K, Mt));
+    gsl_matrix_complex * w2 = gsl_matrix_complex_alloc(4, 4 * K + Mt + 2);
 
     if (M >= N)
       gsl_matrix_complex_memcpy(At, A);
@@ -1121,6 +1121,142 @@ test_SVc_decomp(gsl_rng * r)
 
       gsl_matrix_complex_set_zero(A);
       s += test_SVc_decomp_eps(A, 5, eps, "zero matrix");
+
+      gsl_matrix_complex_free(A);
+    }
+
+  return s;
+}
+
+/*
+ * gsl_linalg_bidiag_decomp2() in panels of nb columns against the same
+ * function with nb >= N, which reduces one column at a time: the same
+ * Householder vectors, scalars and bidiagonal matrix, up to rounding
+ */
+static int
+test_bidiag_decomp2_eps(const gsl_matrix * A, const size_t nb, const double eps)
+{
+  int s = 0;
+  const size_t M = A->size1;
+  const size_t N = A->size2;
+  gsl_matrix * A1 = gsl_matrix_alloc(M, N);
+  gsl_matrix * A2 = gsl_matrix_alloc(M, N);
+  gsl_vector * tU1 = gsl_vector_alloc(N);
+  gsl_vector * tU2 = gsl_vector_alloc(N);
+  gsl_vector * tV1 = gsl_vector_alloc(N - 1);
+  gsl_vector * tV2 = gsl_vector_alloc(N - 1);
+  gsl_matrix * work1 = gsl_matrix_alloc(nb, M + N + 2);
+  gsl_matrix * work2 = gsl_matrix_alloc(N, M + N + 2);
+  char desc[128];
+
+  sprintf(desc, "bidiag_decomp2 (%lu,%lu) nb=%lu", (unsigned long) M, (unsigned long) N, (unsigned long) nb);
+
+  gsl_matrix_memcpy(A1, A);
+  gsl_matrix_memcpy(A2, A);
+  s += gsl_linalg_bidiag_decomp2(A1, tU1, tV1, work1);
+  s += gsl_linalg_bidiag_decomp2(A2, tU2, tV2, work2);
+
+  s += test_matrix_normwise(A1, A2, eps, desc, " A");
+  s += test_solution_normwise(tU1, tU2, eps, desc, " tau_U");
+  s += test_solution_normwise(tV1, tV2, eps, desc, " tau_V");
+
+  gsl_matrix_free(A1);
+  gsl_matrix_free(A2);
+  gsl_vector_free(tU1);
+  gsl_vector_free(tU2);
+  gsl_vector_free(tV1);
+  gsl_vector_free(tV2);
+  gsl_matrix_free(work1);
+  gsl_matrix_free(work2);
+
+  return s;
+}
+
+static int
+test_bidiag_decomp2(gsl_rng * r)
+{
+  int s = 0;
+  const size_t Ms[] = { 131, 140, 190, 200, 260 };
+  const size_t Ns[] = { 131, 135, 150, 200, 129 };
+  const size_t nbs[] = { 1, 2, 5, 32 };
+  size_t k, l;
+
+  for (k = 0; k < sizeof(Ms) / sizeof(Ms[0]); ++k)
+    {
+      gsl_matrix * A = gsl_matrix_alloc(Ms[k], Ns[k]);
+
+      create_random_matrix(A, r);
+
+      for (l = 0; l < sizeof(nbs) / sizeof(nbs[0]); ++l)
+        s += test_bidiag_decomp2_eps(A, nbs[l], 1.0e4 * Ms[k] * GSL_DBL_EPSILON);
+
+      gsl_matrix_free(A);
+    }
+
+  return s;
+}
+
+/*
+ * gsl_linalg_complex_bidiag_decomp() in panels of nb columns against the same
+ * function with nb >= N, which reduces one column at a time: the same
+ * Householder vectors, scalars and bidiagonal matrix, up to rounding
+ */
+static int
+test_bidiagc_decomp_eps(const gsl_matrix_complex * A, const size_t nb, const double eps)
+{
+  int s = 0;
+  const size_t M = A->size1;
+  const size_t N = A->size2;
+  gsl_matrix_complex * A1 = gsl_matrix_complex_alloc(M, N);
+  gsl_matrix_complex * A2 = gsl_matrix_complex_alloc(M, N);
+  gsl_vector_complex * tU1 = gsl_vector_complex_alloc(N);
+  gsl_vector_complex * tU2 = gsl_vector_complex_alloc(N);
+  gsl_vector_complex * tV1 = gsl_vector_complex_alloc(N - 1);
+  gsl_vector_complex * tV2 = gsl_vector_complex_alloc(N - 1);
+  gsl_matrix_complex * work1 = gsl_matrix_complex_alloc(nb, M + N + 2);
+  gsl_matrix_complex * work2 = gsl_matrix_complex_alloc(N, M + N + 2);
+  char desc[128];
+
+  sprintf(desc, "complex bidiag_decomp (%lu,%lu) nb=%lu", (unsigned long) M, (unsigned long) N, (unsigned long) nb);
+
+  gsl_matrix_complex_memcpy(A1, A);
+  gsl_matrix_complex_memcpy(A2, A);
+  s += gsl_linalg_complex_bidiag_decomp(A1, tU1, tV1, work1);
+  s += gsl_linalg_complex_bidiag_decomp(A2, tU2, tV2, work2);
+
+  s += test_matrix_normwise_complex(A1, A2, eps, desc, " A");
+  s += test_solution_normwise_complex(tU1, tU2, eps, desc, " tau_U");
+  s += test_solution_normwise_complex(tV1, tV2, eps, desc, " tau_V");
+
+  gsl_matrix_complex_free(A1);
+  gsl_matrix_complex_free(A2);
+  gsl_vector_complex_free(tU1);
+  gsl_vector_complex_free(tU2);
+  gsl_vector_complex_free(tV1);
+  gsl_vector_complex_free(tV2);
+  gsl_matrix_complex_free(work1);
+  gsl_matrix_complex_free(work2);
+
+  return s;
+}
+
+static int
+test_bidiagc_decomp(gsl_rng * r)
+{
+  int s = 0;
+  const size_t Ms[] = { 131, 140, 190, 200, 260 };
+  const size_t Ns[] = { 131, 135, 150, 200, 129 };
+  const size_t nbs[] = { 1, 2, 5, 32 };
+  size_t k, l;
+
+  for (k = 0; k < sizeof(Ms) / sizeof(Ms[0]); ++k)
+    {
+      gsl_matrix_complex * A = gsl_matrix_complex_alloc(Ms[k], Ns[k]);
+
+      create_random_complex_matrix(A, r);
+
+      for (l = 0; l < sizeof(nbs) / sizeof(nbs[0]); ++l)
+        s += test_bidiagc_decomp_eps(A, nbs[l], 1.0e4 * Ms[k] * GSL_DBL_EPSILON);
 
       gsl_matrix_complex_free(A);
     }

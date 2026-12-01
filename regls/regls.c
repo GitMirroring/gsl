@@ -109,7 +109,7 @@ gsl_regls_alloc (const size_t N)
   w->beta = gsl_vector_alloc (N);
   w->W = gsl_matrix_alloc (N + 1, N + 1);
   w->T = gsl_matrix_alloc (GSL_MIN (REGLS_NB, N + 1), N + 1);
-  w->SVwork = gsl_matrix_alloc (REGLS_NB, 4 * N);
+  w->SVwork = gsl_matrix_alloc (REGLS_NB, 5 * N + 2);
   w->AB = gsl_matrix_alloc (REGLS_BLOCK_ROWS, N + 1);
   w->work = gsl_vector_alloc (N);
   w->work2 = gsl_vector_alloc (N);

@@ -57,7 +57,7 @@ static int svd_decomp_tall (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_
 static int svd_bidiag_blocked (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_vector * f,
                                gsl_matrix * work);
 static int svd_values_onestage (gsl_matrix * A, gsl_matrix * B, gsl_matrix * C, gsl_vector * S,
-                                gsl_vector * f);
+                                gsl_vector * f, gsl_matrix * work);
 
 /* Factorise a general M x N matrix A into,
  *
@@ -160,7 +160,7 @@ Inputs: A    - M-by-N matrix; on output, U
 Return: success/error
 
 Notes:
-1) The matrix is reduced to bidiagonal form (gsl_linalg_bidiag_decomp()),
+1) The matrix is reduced to bidiagonal form (gsl_linalg_bidiag_decomp2()),
 U and V are formed from the Householder vectors in panels of nb, with the
 block reflectors of gsl_linalg_QR_T() and gsl_linalg_LQ_T(), and the
 implicit QR iteration is applied to the bidiagonal matrix, its rotations
@@ -208,9 +208,9 @@ gsl_linalg_SV_decomp2 (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_matri
     }
   else
     {
-      /* the superdiagonal, after the workspace of svd_bidiag_blocked() */
-      const size_t nbe = GSL_MIN (work->size1, N);
-      gsl_vector_view f = gsl_matrix_subrow (work, 0, 2 * nbe + 3 * N, N - 1);
+      /* the superdiagonal: the last N elements of the first row of the
+         workspace (svd_bidiag_blocked() uses the others) */
+      gsl_vector_view f = gsl_matrix_subrow (work, 0, work->size2 - N, N - 1);
 
       return svd_decomp_tall (A, V, S, &f.vector, work);
     }
@@ -232,8 +232,8 @@ Inputs: A    - M-by-N matrix, M >= N; destroyed on output
                the least squares problem min || A x - B(:,j) ||
         C    - N-by-KC matrix, or NULL; on output, V^T C
         S    - (output) singular values in decreasing order, length N
-        work - workspace, nb-by-L with L >= 2*N + max(2*N, M, KB, KC); its
-               number of rows nb >= 1 is the band width of the two-stage
+        work - workspace, nb-by-L with L >= 2*N + max(M + 2*N + 2, KB, KC);
+               its number of rows nb >= 1 is the band width of the two-stage
                bidiagonalization (16 to 32 are suitable values)
 
 Return: success/error
@@ -282,9 +282,9 @@ gsl_linalg_SV_values (gsl_matrix * A, gsl_matrix * B, gsl_matrix * C, gsl_vector
     {
       GSL_ERROR ("length of vector S must match second dimension of matrix A", GSL_EBADLEN);
     }
-  else if (work->size1 == 0 || work->size2 < 2 * N + GSL_MAX (GSL_MAX (2 * N, M), GSL_MAX (KB, KC)))
+  else if (work->size1 == 0 || work->size2 < 2 * N + GSL_MAX (M + 2 * N + 2, GSL_MAX (KB, KC)))
     {
-      GSL_ERROR ("workspace must be nb-by-L with L >= 2*N + max(2*N, M, KB, KC)", GSL_EBADLEN);
+      GSL_ERROR ("workspace must be nb-by-L with L >= 2*N + max(M + 2*N + 2, KB, KC)", GSL_EBADLEN);
     }
   else if (N == 1)
     {
@@ -310,10 +310,12 @@ gsl_linalg_SV_values (gsl_matrix * A, gsl_matrix * B, gsl_matrix * C, gsl_vector
     }
   else if (N < SVD_TWO_STAGE_MIN)
     {
-      /* small matrices: one-stage bidiagonalization (gsl_linalg_bidiag_decomp()) */
-      gsl_vector_view f = gsl_matrix_subrow (work, 0, 0, N - 1);
+      /* small matrices: one-stage bidiagonalization (gsl_linalg_bidiag_decomp2()),
+         with the superdiagonal in the last N elements of the first row of the workspace */
+      gsl_vector_view f = gsl_matrix_subrow (work, 0, work->size2 - N, N - 1);
+      gsl_matrix_view wb = gsl_matrix_submatrix (work, 0, 0, work->size1, M + N + 2);
 
-      return svd_values_onestage (A, B, C, S, &f.vector);
+      return svd_values_onestage (A, B, C, S, &f.vector, &wb.matrix);
     }
   else
     {
@@ -1188,13 +1190,15 @@ and V formed from the Householder vectors with Level 3 BLAS
 Inputs: A    - M-by-N matrix; on output, U (M-by-N)
         V    - (output) N-by-N matrix V
         S    - (output) diagonal of B, length N
-        f    - (output) superdiagonal of B, length N-1 (may be part of the
-               first row of work, from column 2*nb + 3*N)
-        work - workspace, nb-by-L with L >= 2*nb + 3*N, where nb is
-               min(work->size1, N): columns 0 to nb-1 hold the triangular
-               factor T of a panel, nb to 2*nb-1 a second nb-by-nb matrix,
-               2*nb to 2*nb+N-1 the workspace of the block reflector, and
-               the first row from column 2*nb+N the Householder scalars
+        f    - (output) superdiagonal of B, length N-1 (may be the last N
+               elements of the first row of work)
+        work - workspace, nb-by-L with L >= 2*M + 4*N. The last 3*N elements
+               of its first row hold the Householder scalars of U and V
+               and f; the first M+N+2 columns are the workspace of
+               gsl_linalg_bidiag_decomp2(). Then, with nb = min(work->size1, N),
+               columns 0 to nb-1 hold the triangular factor T of a panel,
+               nb to 2*nb-1 a second nb-by-nb matrix, and 2*nb to 2*nb+N-1
+               the workspace of the block reflector
 
 Notes:
 1) V = diag(1, V'), where V' = H_0 H_1 ... is the Q^T of the LQ
@@ -1217,12 +1221,13 @@ svd_bidiag_blocked (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_vector *
   const size_t N = A->size2;
   const size_t Np = N - 1;                       /* number of Householder vectors of V */
   const size_t nb = GSL_MIN (work->size1, N);
-  gsl_vector_view tU = gsl_matrix_subrow (work, 0, 2 * nb + N, N);
-  gsl_vector_view tV = gsl_matrix_subrow (work, 0, 2 * nb + 2 * N, N - 1);
+  gsl_vector_view tU = gsl_matrix_subrow (work, 0, work->size2 - 3 * N, N);
+  gsl_vector_view tV = gsl_matrix_subrow (work, 0, work->size2 - 2 * N, N - 1);
+  gsl_matrix_view wb = gsl_matrix_submatrix (work, 0, 0, work->size1, M + N + 2);
   int status;
   size_t i, j;
 
-  status = gsl_linalg_bidiag_decomp (A, &tU.vector, &tV.vector);
+  status = gsl_linalg_bidiag_decomp2 (A, &tU.vector, &tV.vector, &wb.matrix);
   if (status)
     return status;
 
@@ -1328,17 +1333,19 @@ svd_bidiag_blocked (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_vector *
 /*
 svd_values_onestage()
   gsl_linalg_SV_values() with the one-stage bidiagonalization
-A = U_B B_d V_B^T of gsl_linalg_bidiag_decomp(), N >= 2
+A = U_B B_d V_B^T of gsl_linalg_bidiag_decomp2(), N >= 2
 
 Inputs: A - M-by-N matrix; destroyed
         B - M-by-KB matrix replaced by U^T B, or NULL
         C - N-by-KC matrix replaced by V^T C, or NULL
         S - (output) singular values, length N
         f - workspace, length N-1
+        work - workspace of gsl_linalg_bidiag_decomp2()
 */
 
 static int
-svd_values_onestage (gsl_matrix * A, gsl_matrix * B, gsl_matrix * C, gsl_vector * S, gsl_vector * f)
+svd_values_onestage (gsl_matrix * A, gsl_matrix * B, gsl_matrix * C, gsl_vector * S, gsl_vector * f,
+                     gsl_matrix * work)
 {
   const size_t M = A->size1;
   const size_t N = A->size2;
@@ -1347,7 +1354,7 @@ svd_values_onestage (gsl_matrix * A, gsl_matrix * B, gsl_matrix * C, gsl_vector 
   size_t j;
 
   /* Householder scalars of U_B in S, of V_B in f */
-  status = gsl_linalg_bidiag_decomp (A, S, f);
+  status = gsl_linalg_bidiag_decomp2 (A, S, f, work);
   if (status)
     return status;
 

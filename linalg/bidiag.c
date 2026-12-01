@@ -71,68 +71,188 @@
 
 #include <gsl/gsl_linalg.h>
 
+/*
+ * gsl_linalg_bidiag_decomp2(): the matrix is reduced in panels while more
+ * than BIDIAG_NX columns remain; gsl_linalg_bidiag_decomp() uses panels of
+ * BIDIAG_NB columns for N > BIDIAG_NX
+ */
+#define BIDIAG_NX 128
+#define BIDIAG_NB 16
+
+static void bidiag_unblocked (gsl_matrix * A, gsl_vector * tau_U, gsl_vector * tau_V, gsl_vector * tmp);
+static void bidiag_panel (gsl_matrix * A, gsl_vector * tau_U, gsl_vector * tau_V, gsl_matrix * P,
+                          gsl_matrix * X, gsl_vector * d, gsl_vector * e);
+
 int 
-gsl_linalg_bidiag_decomp (gsl_matrix * A, gsl_vector * tau_U, gsl_vector * tau_V)  
+gsl_linalg_bidiag_decomp (gsl_matrix * A, gsl_vector * tau_U, gsl_vector * tau_V)
 {
-  if (A->size1 < A->size2)
+  const size_t M = A->size1;
+  const size_t N = A->size2;
+
+  if (M < N)
     {
       GSL_ERROR ("bidiagonal decomposition requires M>=N", GSL_EBADLEN);
     }
-  else if (tau_U->size  != A->size2)
+  else if (tau_U->size != N)
     {
       GSL_ERROR ("size of tau_U must be N", GSL_EBADLEN);
     }
-  else if (tau_V->size + 1 != A->size2)
+  else if (tau_V->size + 1 != N)
     {
       GSL_ERROR ("size of tau_V must be (N - 1)", GSL_EBADLEN);
     }
+  else if (N <= BIDIAG_NX)
+    {
+      /* small matrices: one Householder transformation at a time */
+      gsl_vector * tmp = gsl_vector_alloc (M);
+
+      if (tmp == NULL)
+        {
+          GSL_ERROR ("failed to allocate workspace", GSL_ENOMEM);
+        }
+
+      bidiag_unblocked (A, tau_U, tau_V, tmp);
+
+      gsl_vector_free (tmp);
+
+      return GSL_SUCCESS;
+    }
   else
     {
-      const size_t M = A->size1;
-      const size_t N = A->size2;
-      gsl_vector * tmp = gsl_vector_alloc(M);
-      size_t j;
-  
-      for (j = 0 ; j < N; j++)
+      /* gsl_linalg_bidiag_decomp2() with an allocated workspace */
+      gsl_matrix * work = gsl_matrix_alloc (BIDIAG_NB, M + N + 2);
+      int status;
+
+      if (work == NULL)
         {
-          /* apply Householder transformation to current column */
-          gsl_vector_view v = gsl_matrix_subcolumn(A, j, j, M - j);
-          double tau_j = gsl_linalg_householder_transform (&v.vector);
+          GSL_ERROR ("failed to allocate workspace", GSL_ENOMEM);
+        }
 
-          /* apply the transformation to the remaining columns */
-          if (j + 1 < N)
+      status = gsl_linalg_bidiag_decomp2 (A, tau_U, tau_V, work);
+
+      gsl_matrix_free (work);
+
+      return status;
+    }
+}
+
+/*
+gsl_linalg_bidiag_decomp2()
+  Bidiagonalization A = U B V^T, as gsl_linalg_bidiag_decomp(), with a
+workspace which allows the matrix to be reduced in panels, with about half
+of the work in Level 3 BLAS
+
+Inputs: A     - M-by-N matrix, M >= N; on output, B and the Householder
+                vectors of U and V, as for gsl_linalg_bidiag_decomp()
+        tau_U - (output) Householder scalars of U, length N
+        tau_V - (output) Householder scalars of V, length N-1
+        work  - workspace, nb-by-L with L >= M + N + 2; its number of rows
+                nb >= 1 is the number of columns and rows which are
+                reduced together (8 to 16 are suitable values)
+
+Return: success/error
+
+Notes:
+1) The algorithm of Dongarra, Sorensen and Hammarling (Block reduction of
+matrices to condensed forms for eigenvalue computations, J. Comput. Appl.
+Math. 27, 215-227, 1989; LAPACK DGEBRD and DLABRD). Within a panel the
+transformations are not applied to the matrix, but accumulated:
+
+  A(true) = A - V P - X R
+
+where the columns of V are the Householder vectors of U of the panel, the
+rows of R those of V, and P (nb-by-N) and X^T (nb-by-M) are stored in the
+workspace. Each transformation needs one product of the trailing matrix
+with a vector (Level 2 BLAS), and after the panel the trailing matrix is
+updated with two matrix products.
+
+2) The panels are used while more than max(nb, BIDIAG_NX) columns remain;
+the last columns, and small matrices, are reduced one transformation at a
+time. The result is that of gsl_linalg_bidiag_decomp() up to rounding
+errors
+*/
+
+int
+gsl_linalg_bidiag_decomp2 (gsl_matrix * A, gsl_vector * tau_U, gsl_vector * tau_V, gsl_matrix * work)
+{
+  const size_t M = A->size1;
+  const size_t N = A->size2;
+
+  if (M < N)
+    {
+      GSL_ERROR ("bidiagonal decomposition requires M>=N", GSL_EBADLEN);
+    }
+  else if (tau_U->size != N)
+    {
+      GSL_ERROR ("size of tau_U must be N", GSL_EBADLEN);
+    }
+  else if (tau_V->size + 1 != N)
+    {
+      GSL_ERROR ("size of tau_V must be (N - 1)", GSL_EBADLEN);
+    }
+  else if (work->size1 == 0 || work->size2 < M + N + 2)
+    {
+      GSL_ERROR ("workspace must be nb-by-L with L >= M + N + 2", GSL_EBADLEN);
+    }
+  else
+    {
+      const size_t nb = work->size1;
+      const size_t nx = GSL_MAX (nb, BIDIAG_NX);
+      gsl_matrix_view X = gsl_matrix_submatrix (work, 0, 0, nb, M);
+      gsl_matrix_view P = gsl_matrix_submatrix (work, 0, M, nb, N);
+      gsl_vector_view d = gsl_matrix_column (work, M + N);
+      gsl_vector_view e = gsl_matrix_column (work, M + N + 1);
+      size_t i0 = 0, i;
+
+      for (; i0 + nx < N; i0 += nb)
+        {
+          const size_t m = M - i0;
+          const size_t n = N - i0;
+          gsl_matrix_view Ai = gsl_matrix_submatrix (A, i0, i0, m, n);
+          gsl_vector_view tU = gsl_vector_subvector (tau_U, i0, nb);
+          gsl_vector_view tV = gsl_vector_subvector (tau_V, i0, nb);
+          gsl_matrix_view Xi = gsl_matrix_submatrix (&X.matrix, 0, 0, nb, m);
+          gsl_matrix_view Pi = gsl_matrix_submatrix (&P.matrix, 0, 0, nb, n);
+
+          /* reduce the first nb columns and rows of A(i0:M,i0:N) */
+          bidiag_panel (&Ai.matrix, &tU.vector, &tV.vector, &Pi.matrix, &Xi.matrix, &d.vector, &e.vector);
+
+          /* A22 := A22 - V2 P2 - X2 R2 */
+          {
+            gsl_matrix_view A22 = gsl_matrix_submatrix (&Ai.matrix, nb, nb, m - nb, n - nb);
+            gsl_matrix_const_view V2 = gsl_matrix_const_submatrix (&Ai.matrix, nb, 0, m - nb, nb);
+            gsl_matrix_const_view P2 = gsl_matrix_const_submatrix (&Pi.matrix, 0, nb, nb, n - nb);
+            gsl_matrix_const_view X2 = gsl_matrix_const_submatrix (&Xi.matrix, 0, nb, nb, m - nb);
+            gsl_matrix_const_view R2 = gsl_matrix_const_submatrix (&Ai.matrix, 0, nb, nb, n - nb);
+
+            gsl_blas_dgemm (CblasNoTrans, CblasNoTrans, -1.0, &V2.matrix, &P2.matrix, 1.0, &A22.matrix);
+            gsl_blas_dgemm (CblasTrans, CblasNoTrans, -1.0, &X2.matrix, &R2.matrix, 1.0, &A22.matrix);
+          }
+
+          /* the diagonal and superdiagonal of B, in place of the unit elements of the vectors */
+          for (i = 0; i < nb; i++)
             {
-              gsl_matrix_view m = gsl_matrix_submatrix (A, j, j + 1, M - j, N - j - 1);
-              gsl_vector_view work = gsl_vector_subvector(tau_U, j, N - j - 1);
-              double * ptr = gsl_vector_ptr(&v.vector, 0);
-              double tmp = *ptr;
-
-              *ptr = 1.0;
-              gsl_linalg_householder_left (tau_j, &v.vector, &m.matrix, &work.vector);
-              *ptr = tmp;
-            }
-
-          gsl_vector_set (tau_U, j, tau_j);            
-
-          /* apply Householder transformation to current row */
-          if (j + 1 < N)
-            {
-              v = gsl_matrix_subrow (A, j, j + 1, N - j - 1);
-              tau_j = gsl_linalg_householder_transform (&v.vector);
-              
-              /* apply the transformation to the remaining rows */
-              if (j + 1 < M)
-                {
-                  gsl_matrix_view m = gsl_matrix_submatrix (A, j + 1, j + 1, M - j - 1, N - j - 1);
-                  gsl_vector_view work = gsl_vector_subvector(tmp, 0, M - j - 1);
-                  gsl_linalg_householder_right (tau_j, &v.vector, &m.matrix, &work.vector);
-                }
-
-              gsl_vector_set (tau_V, j, tau_j);
+              gsl_matrix_set (&Ai.matrix, i, i, gsl_vector_get (&d.vector, i));
+              gsl_matrix_set (&Ai.matrix, i, i + 1, gsl_vector_get (&e.vector, i));
             }
         }
 
-      gsl_vector_free(tmp);
+      /* the remaining columns */
+      {
+        gsl_matrix_view Ai = gsl_matrix_submatrix (A, i0, i0, M - i0, N - i0);
+        gsl_vector_view tU = gsl_vector_subvector (tau_U, i0, N - i0);
+        gsl_vector_view tmp = gsl_matrix_subrow (work, 0, 0, M - i0);
+
+        if (N - i0 > 1)
+          {
+            gsl_vector_view tV = gsl_vector_subvector (tau_V, i0, N - i0 - 1);
+            bidiag_unblocked (&Ai.matrix, &tU.vector, &tV.vector, &tmp.vector);
+          }
+        else
+          {
+            bidiag_unblocked (&Ai.matrix, &tU.vector, NULL, &tmp.vector);
+          }
+      }
 
       return GSL_SUCCESS;
     }
@@ -356,5 +476,193 @@ gsl_linalg_bidiag_unpack_B (const gsl_matrix * A,
         }
 
       return GSL_SUCCESS;
+    }
+}
+
+/*********************************************************
+ *                 INTERNAL ROUTINES                     *
+ *********************************************************/
+
+/*
+bidiag_unblocked()
+  Bidiagonalization of an M-by-N matrix, M >= N, one Householder
+transformation at a time
+
+Inputs: A     - M-by-N matrix
+        tau_U - (output) Householder scalars of U, length N
+        tau_V - (output) Householder scalars of V, length N-1 (not
+                referenced for N = 1)
+        tmp   - workspace, length M
+*/
+
+static void
+bidiag_unblocked (gsl_matrix * A, gsl_vector * tau_U, gsl_vector * tau_V, gsl_vector * tmp)
+{
+  const size_t M = A->size1;
+  const size_t N = A->size2;
+  size_t j;
+
+  for (j = 0 ; j < N; j++)
+    {
+      /* apply Householder transformation to current column */
+      gsl_vector_view v = gsl_matrix_subcolumn(A, j, j, M - j);
+      double tau_j = gsl_linalg_householder_transform (&v.vector);
+
+      /* apply the transformation to the remaining columns */
+      if (j + 1 < N)
+        {
+          gsl_matrix_view m = gsl_matrix_submatrix (A, j, j + 1, M - j, N - j - 1);
+          gsl_vector_view work = gsl_vector_subvector(tau_U, j, N - j - 1);
+          double * ptr = gsl_vector_ptr(&v.vector, 0);
+          double tmp0 = *ptr;
+
+          *ptr = 1.0;
+          gsl_linalg_householder_left (tau_j, &v.vector, &m.matrix, &work.vector);
+          *ptr = tmp0;
+        }
+
+      gsl_vector_set (tau_U, j, tau_j);
+
+      /* apply Householder transformation to current row */
+      if (j + 1 < N)
+        {
+          v = gsl_matrix_subrow (A, j, j + 1, N - j - 1);
+          tau_j = gsl_linalg_householder_transform (&v.vector);
+
+          /* apply the transformation to the remaining rows */
+          if (j + 1 < M)
+            {
+              gsl_matrix_view m = gsl_matrix_submatrix (A, j + 1, j + 1, M - j - 1, N - j - 1);
+              gsl_vector_view work = gsl_vector_subvector(tmp, 0, M - j - 1);
+              gsl_linalg_householder_right (tau_j, &v.vector, &m.matrix, &work.vector);
+            }
+
+          gsl_vector_set (tau_V, j, tau_j);
+        }
+    }
+}
+
+/*
+bidiag_panel()
+  Reduce the first nb columns and rows of an m-by-n matrix A, nb < n <= m,
+to bidiagonal form, without applying the transformations to the rest of
+the matrix (see gsl_linalg_bidiag_decomp2())
+
+Inputs: A     - m-by-n matrix. On output the first nb columns hold the
+                Householder vectors of U (V, with unit diagonal), the
+                first nb rows those of V (R, with unit superdiagonal), and
+                A(nb:m,nb:n) is unchanged: the reduced matrix is
+                A(nb:m,nb:n) - V(nb:m,:) P(:,nb:n) - X^T(nb:m,:) R(:,nb:n)
+        tau_U - (output) Householder scalars of U, length nb
+        tau_V - (output) Householder scalars of V, length nb
+        P     - (output) nb-by-n matrix P
+        X     - (output) nb-by-m matrix X^T
+        d     - (output) diagonal of B, length nb
+        e     - (output) superdiagonal of B, length nb
+
+Notes:
+1) For column c: the transformation H of the column gives
+A := H A = A - u p, p = tau u^T A (row c of P), and that of the row,
+A := A G = A - x r with r the Householder vector of G (row c of R) and
+x = tau A r^T (row c of X^T)
+*/
+
+static void
+bidiag_panel (gsl_matrix * A, gsl_vector * tau_U, gsl_vector * tau_V, gsl_matrix * P, gsl_matrix * X,
+              gsl_vector * d, gsl_vector * e)
+{
+  const size_t m = A->size1;
+  const size_t n = A->size2;
+  const size_t nb = tau_U->size;
+  size_t c, j;
+
+  for (c = 0; c < nb; c++)
+    {
+      gsl_vector_view col = gsl_matrix_subcolumn (A, c, c, m - c);
+      gsl_vector_view row = gsl_matrix_subrow (A, c, c + 1, n - c - 1);
+      gsl_vector_view p = gsl_matrix_subrow (P, c, c + 1, n - c - 1);
+      gsl_vector_view x = gsl_matrix_subrow (X, c, c + 1, m - c - 1);
+      gsl_matrix_const_view A1 = gsl_matrix_const_submatrix (A, c, c + 1, m - c, n - c - 1);
+      gsl_matrix_const_view A2 = gsl_matrix_const_submatrix (A, c + 1, c + 1, m - c - 1, n - c - 1);
+      double tau, s;
+
+      /* column c of the true matrix: a := a - V(c:m,0:c) P(0:c,c) - X^T(c:m,0:c) R(0:c,c) */
+      for (j = 0; j < c; j++)
+        {
+          gsl_vector_const_view vj = gsl_matrix_const_subcolumn (A, j, c, m - c);
+          gsl_vector_const_view xj = gsl_matrix_const_subrow (X, j, c, m - c);
+
+          gsl_blas_daxpy (-gsl_matrix_get (P, j, c), &vj.vector, &col.vector);
+          gsl_blas_daxpy (-gsl_matrix_get (A, j, c), &xj.vector, &col.vector);
+        }
+
+      /* Householder transformation of the column */
+      tau = gsl_linalg_householder_transform (&col.vector);
+      gsl_vector_set (tau_U, c, tau);
+      gsl_vector_set (d, c, gsl_matrix_get (A, c, c));
+      gsl_matrix_set (A, c, c, 1.0);
+
+      /* p = tau u^T A(true)(c:m,c+1:n) */
+      gsl_blas_dgemv (CblasTrans, 1.0, &A1.matrix, &col.vector, 0.0, &p.vector);
+
+      for (j = 0; j < c; j++)
+        {
+          gsl_vector_const_view vj = gsl_matrix_const_subcolumn (A, j, c, m - c);
+          gsl_vector_const_view xj = gsl_matrix_const_subrow (X, j, c, m - c);
+          gsl_vector_const_view pj = gsl_matrix_const_subrow (P, j, c + 1, n - c - 1);
+          gsl_vector_const_view rj = gsl_matrix_const_subrow (A, j, c + 1, n - c - 1);
+
+          gsl_blas_ddot (&col.vector, &vj.vector, &s);
+          gsl_blas_daxpy (-s, &pj.vector, &p.vector);
+
+          gsl_blas_ddot (&col.vector, &xj.vector, &s);
+          gsl_blas_daxpy (-s, &rj.vector, &p.vector);
+        }
+
+      gsl_blas_dscal (tau, &p.vector);
+
+      /* row c of the true matrix: r := r - V(c,0:c+1) P(0:c+1,c+1:n) - X^T(c,0:c) R(0:c,c+1:n) */
+      for (j = 0; j <= c; j++)
+        {
+          gsl_vector_const_view pj = gsl_matrix_const_subrow (P, j, c + 1, n - c - 1);
+
+          gsl_blas_daxpy (-gsl_matrix_get (A, c, j), &pj.vector, &row.vector);
+        }
+
+      for (j = 0; j < c; j++)
+        {
+          gsl_vector_const_view rj = gsl_matrix_const_subrow (A, j, c + 1, n - c - 1);
+
+          gsl_blas_daxpy (-gsl_matrix_get (X, j, c), &rj.vector, &row.vector);
+        }
+
+      /* Householder transformation of the row */
+      tau = gsl_linalg_householder_transform (&row.vector);
+      gsl_vector_set (tau_V, c, tau);
+      gsl_vector_set (e, c, gsl_matrix_get (A, c, c + 1));
+      gsl_matrix_set (A, c, c + 1, 1.0);
+
+      /* x = tau A(true)(c+1:m,c+1:n) r^T */
+      gsl_blas_dgemv (CblasNoTrans, 1.0, &A2.matrix, &row.vector, 0.0, &x.vector);
+
+      for (j = 0; j <= c; j++)
+        {
+          gsl_vector_const_view pj = gsl_matrix_const_subrow (P, j, c + 1, n - c - 1);
+          gsl_vector_const_view vj = gsl_matrix_const_subcolumn (A, j, c + 1, m - c - 1);
+
+          gsl_blas_ddot (&pj.vector, &row.vector, &s);
+          gsl_blas_daxpy (-s, &vj.vector, &x.vector);
+        }
+
+      for (j = 0; j < c; j++)
+        {
+          gsl_vector_const_view rj = gsl_matrix_const_subrow (A, j, c + 1, n - c - 1);
+          gsl_vector_const_view xj = gsl_matrix_const_subrow (X, j, c + 1, m - c - 1);
+
+          gsl_blas_ddot (&rj.vector, &row.vector, &s);
+          gsl_blas_daxpy (-s, &xj.vector, &x.vector);
+        }
+
+      gsl_blas_dscal (tau, &x.vector);
     }
 }

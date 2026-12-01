@@ -109,7 +109,7 @@ typedef struct
   double fac_lambda;
 
   gsl_matrix * W;          /* workspace, (N+1)-by-(N+1) */
-  gsl_matrix * SVwork;     /* workspace of gsl_linalg_SV_values(), nb-by-4*N */
+  gsl_matrix * SVwork;     /* workspace of gsl_linalg_SV_values(), nb-by-(5*N+2) */
   gsl_matrix * T;          /* block reflector, nb-by-(N+1) */
   gsl_matrix * AB;         /* block of rows, nrows-by-(N+1) */
   gsl_vector * work;       /* length N */

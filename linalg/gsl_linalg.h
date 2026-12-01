@@ -970,6 +970,8 @@ int gsl_linalg_bidiag_decomp (gsl_matrix * A,
                               gsl_vector * tau_U, 
                               gsl_vector * tau_V);
 
+int gsl_linalg_bidiag_decomp2 (gsl_matrix * A, gsl_vector * tau_U, gsl_vector * tau_V, gsl_matrix * work);
+
 int gsl_linalg_bidiag_unpack (const gsl_matrix * A, 
                               const gsl_vector * tau_U, 
                               gsl_matrix * U, 
@@ -988,7 +990,7 @@ int gsl_linalg_bidiag_unpack_B (const gsl_matrix * A,
                                 gsl_vector * superdiag);
 
 int gsl_linalg_complex_bidiag_decomp (gsl_matrix_complex * A, gsl_vector_complex * tau_U,
-                                      gsl_vector_complex * tau_V);
+                                      gsl_vector_complex * tau_V, gsl_matrix_complex * work);
 
 int gsl_linalg_complex_bidiag_unpack_B (const gsl_matrix_complex * A, gsl_vector * diag,
                                         gsl_vector * superdiag);

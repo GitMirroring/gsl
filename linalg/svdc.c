@@ -55,7 +55,7 @@ static int svdc_wide (gsl_matrix_complex * A, gsl_matrix_complex * V, gsl_vector
                       gsl_matrix_complex * work);
 static int svdc_values_onestage (gsl_matrix_complex * A, gsl_matrix_complex * B, gsl_matrix_complex * C,
                                  gsl_vector * S, gsl_vector * f, gsl_vector_complex * tU,
-                                 gsl_vector_complex * tV);
+                                 gsl_vector_complex * tV, gsl_matrix_complex * work);
 
 /*
 gsl_linalg_complex_SV_decomp()
@@ -120,10 +120,9 @@ gsl_linalg_complex_SV_decomp (gsl_matrix_complex * A, gsl_matrix_complex * V, gs
     }
   else
     {
-      /* the superdiagonal: the real parts of the elements of the first row
-         of the workspace after those used by svdc_bidiag_blocked() */
-      const size_t nbe = GSL_MIN (work->size1, N);
-      gsl_vector_view f = gsl_vector_view_array_with_stride (work->data + 2 * (2 * nbe + 3 * N), 2, N - 1);
+      /* the superdiagonal: the real parts of the last N elements of the first
+         row of the workspace (svdc_bidiag_blocked() uses the others) */
+      gsl_vector_view f = gsl_vector_view_array_with_stride (work->data + 2 * (work->size2 - N), 2, N - 1);
 
       return svdc_decomp_tall (A, V, S, &f.vector, work);
     }
@@ -141,8 +140,8 @@ Inputs: A    - M-by-N matrix, M >= N; destroyed on output
                to the range of A
         C    - N-by-KC matrix, or NULL; on output, V^H C
         S    - (output) singular values in decreasing order, length N
-        work - workspace, nb-by-L with L >= 2*N + max(2*N, M, KB, KC); nb is
-               the band width of the two-stage bidiagonalization
+        work - workspace, nb-by-L with L >= 2*N + max(M + 2*N + 2, KB, KC); nb
+               is the band width of the two-stage bidiagonalization
 
 Return: success/error
 
@@ -184,9 +183,9 @@ gsl_linalg_complex_SV_values (gsl_matrix_complex * A, gsl_matrix_complex * B, gs
     {
       GSL_ERROR ("length of vector S must match second dimension of matrix A", GSL_EBADLEN);
     }
-  else if (work->size1 == 0 || work->size2 < 2 * N + GSL_MAX (GSL_MAX (2 * N, M), GSL_MAX (KB, KC)))
+  else if (work->size1 == 0 || work->size2 < 2 * N + GSL_MAX (M + 2 * N + 2, GSL_MAX (KB, KC)))
     {
-      GSL_ERROR ("workspace must be nb-by-L with L >= 2*N + max(2*N, M, KB, KC)", GSL_EBADLEN);
+      GSL_ERROR ("workspace must be nb-by-L with L >= 2*N + max(M + 2*N + 2, KB, KC)", GSL_EBADLEN);
     }
   else if (N == 1)
     {
@@ -217,11 +216,15 @@ gsl_linalg_complex_SV_values (gsl_matrix_complex * A, gsl_matrix_complex * B, gs
   else if (N < SVDC_TWO_STAGE_MIN)
     {
       /* small matrices: one-stage bidiagonalization (gsl_linalg_complex_bidiag_decomp()) */
-      gsl_vector_complex_view tU = gsl_matrix_complex_subrow (work, 0, 0, N);
-      gsl_vector_complex_view tV = gsl_matrix_complex_subrow (work, 0, N, N - 1);
-      gsl_vector_view f = gsl_vector_view_array_with_stride (work->data + 4 * N, 2, N - 1);
+      /* the Householder scalars and the superdiagonal (real parts) in the
+         last 3*N elements of the first row of the workspace */
+      const size_t L = work->size2;
+      gsl_vector_complex_view tU = gsl_matrix_complex_subrow (work, 0, L - 3 * N, N);
+      gsl_vector_complex_view tV = gsl_matrix_complex_subrow (work, 0, L - 2 * N, N - 1);
+      gsl_vector_view f = gsl_vector_view_array_with_stride (work->data + 2 * (L - N), 2, N - 1);
+      gsl_matrix_complex_view wb = gsl_matrix_complex_submatrix (work, 0, 0, work->size1, M + N + 2);
 
-      return svdc_values_onestage (A, B, C, S, &f.vector, &tU.vector, &tV.vector);
+      return svdc_values_onestage (A, B, C, S, &f.vector, &tU.vector, &tV.vector, &wb.matrix);
     }
   else
     {
@@ -424,8 +427,8 @@ Inputs: A    - M-by-N matrix; on output, U (M-by-N)
         V    - (output) N-by-N matrix V
         S    - (output) diagonal of B (real), length N
         f    - (output) superdiagonal of B (real), length N-1
-        work - workspace, nb-by-L with L >= 2*nb + 3*N, where nb is
-               min(work->size1, N)
+        work - workspace, nb-by-L with L >= 2*M + 4*N, used as by
+               svd_bidiag_blocked()
 */
 
 static int
@@ -436,12 +439,13 @@ svdc_bidiag_blocked (gsl_matrix_complex * A, gsl_matrix_complex * V, gsl_vector 
   const size_t N = A->size2;
   const size_t Np = N - 1;                       /* number of Householder vectors of V */
   const size_t nb = GSL_MIN (work->size1, N);
-  gsl_vector_complex_view tU = gsl_matrix_complex_subrow (work, 0, 2 * nb + N, N);
-  gsl_vector_complex_view tV = gsl_matrix_complex_subrow (work, 0, 2 * nb + 2 * N, N - 1);
+  gsl_vector_complex_view tU = gsl_matrix_complex_subrow (work, 0, work->size2 - 3 * N, N);
+  gsl_vector_complex_view tV = gsl_matrix_complex_subrow (work, 0, work->size2 - 2 * N, N - 1);
+  gsl_matrix_complex_view wb = gsl_matrix_complex_submatrix (work, 0, 0, work->size1, M + N + 2);
   int status;
   size_t i, j;
 
-  status = gsl_linalg_complex_bidiag_decomp (A, &tU.vector, &tV.vector);
+  status = gsl_linalg_complex_bidiag_decomp (A, &tU.vector, &tV.vector, &wb.matrix);
   if (status)
     return status;
 
@@ -646,11 +650,13 @@ Inputs: A  - M-by-N matrix; destroyed
         f  - workspace, length N-1 (real)
         tU - workspace, length N
         tV - workspace, length N-1
+        work - workspace of gsl_linalg_complex_bidiag_decomp()
 */
 
 static int
 svdc_values_onestage (gsl_matrix_complex * A, gsl_matrix_complex * B, gsl_matrix_complex * C, gsl_vector * S,
-                      gsl_vector * f, gsl_vector_complex * tU, gsl_vector_complex * tV)
+                      gsl_vector * f, gsl_vector_complex * tU, gsl_vector_complex * tV,
+                      gsl_matrix_complex * work)
 {
   const size_t M = A->size1;
   const size_t N = A->size2;
@@ -658,7 +664,7 @@ svdc_values_onestage (gsl_matrix_complex * A, gsl_matrix_complex * B, gsl_matrix
   int status;
   size_t j, k;
 
-  status = gsl_linalg_complex_bidiag_decomp (A, tU, tV);
+  status = gsl_linalg_complex_bidiag_decomp (A, tU, tV, work);
   if (status)
     return status;
 

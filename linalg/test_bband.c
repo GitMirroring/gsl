@@ -157,7 +157,7 @@ test_bidiag_band_svals_eps(const gsl_matrix * A, const size_t nb, const double e
   gsl_matrix * A1 = gsl_matrix_alloc(M, N);
   gsl_vector * sv0 = gsl_vector_alloc(N);
   gsl_vector * sv1 = gsl_vector_alloc(N);
-  gsl_matrix * wm = gsl_matrix_alloc(3, 2 * N + GSL_MAX(2 * N, M));
+  gsl_matrix * wm = gsl_matrix_alloc(3, 4 * N + M + 2);
   size_t i, k;
 
   gsl_matrix_memcpy(A1, A);
@@ -491,7 +491,7 @@ test_bidiag_two_stage_eps(const gsl_matrix * A, const size_t nb, const double ep
   gsl_vector * e = gsl_vector_alloc(N - 1);
   gsl_vector * sv0 = gsl_vector_alloc(N);
   gsl_vector * sv1 = gsl_vector_alloc(N);
-  gsl_matrix * wm = gsl_matrix_alloc(3, 2 * N + GSL_MAX(2 * N, M));
+  gsl_matrix * wm = gsl_matrix_alloc(3, 4 * N + M + 2);
   size_t i;
 
   gsl_matrix_memcpy(A1, A);
