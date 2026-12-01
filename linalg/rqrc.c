@@ -91,9 +91,9 @@ gsl_linalg_complex_QR_decomp_r (gsl_matrix_complex * A, gsl_matrix_complex * T)
     {
       GSL_ERROR ("M must be >= N", GSL_EBADLEN);
     }
-  else if (T->size1 > N || T->size2 != N)
+  else if (T->size1 == 0 || T->size1 > N || T->size2 != N)
     {
-      GSL_ERROR ("T matrix must be nb-by-N with nb <= N", GSL_EBADLEN);
+      GSL_ERROR ("T matrix must be nb-by-N with 1 <= nb <= N", GSL_EBADLEN);
     }
   else if (T->size1 < N)
     {
@@ -238,9 +238,9 @@ gsl_linalg_complex_QR_solve_r (const gsl_matrix_complex * QR, const gsl_matrix_c
     {
       GSL_ERROR ("QR matrix must be square", GSL_ENOTSQR);
     }
-  else if (T->size1 > N || T->size2 != N)
+  else if (T->size1 == 0 || T->size1 > N || T->size2 != N)
     {
-      GSL_ERROR ("T matrix must be nb-by-N with nb <= N", GSL_EBADLEN);
+      GSL_ERROR ("T matrix must be nb-by-N with 1 <= nb <= N", GSL_EBADLEN);
     }
   else if (N != b->size)
     {
@@ -329,9 +329,9 @@ gsl_linalg_complex_QR_lssolve_r (const gsl_matrix_complex * QR, const gsl_matrix
     {
       GSL_ERROR ("QR matrix must have M >= N", GSL_EBADLEN);
     }
-  else if (T->size1 > N || T->size2 != N)
+  else if (T->size1 == 0 || T->size1 > N || T->size2 != N)
     {
-      GSL_ERROR ("T matrix must be nb-by-N with nb <= N", GSL_EBADLEN);
+      GSL_ERROR ("T matrix must be nb-by-N with 1 <= nb <= N", GSL_EBADLEN);
     }
   else if (M != b->size)
     {
@@ -388,9 +388,9 @@ gsl_linalg_complex_QR_lssolvem_r (const gsl_matrix_complex * QR, const gsl_matri
     {
       GSL_ERROR ("QR matrix must have M >= N", GSL_EBADLEN);
     }
-  else if (T->size1 > N || T->size2 != N)
+  else if (T->size1 == 0 || T->size1 > N || T->size2 != N)
     {
-      GSL_ERROR ("T matrix must be nb-by-N with nb <= N", GSL_EBADLEN);
+      GSL_ERROR ("T matrix must be nb-by-N with 1 <= nb <= N", GSL_EBADLEN);
     }
   else if (B->size1 != M)
     {
@@ -458,9 +458,9 @@ gsl_linalg_complex_QR_unpack_r(const gsl_matrix_complex * QR, const gsl_matrix_c
     {
       GSL_ERROR ("R matrix must be N-by-N", GSL_EBADLEN);
     }
-  else if (T->size1 > N || T->size2 != N)
+  else if (T->size1 == 0 || T->size1 > N || T->size2 != N)
     {
-      GSL_ERROR ("T matrix must be nb-by-N with nb <= N", GSL_EBADLEN);
+      GSL_ERROR ("T matrix must be nb-by-N with 1 <= nb <= N", GSL_EBADLEN);
     }
   else
     {
@@ -537,9 +537,9 @@ gsl_linalg_complex_QR_QHvec_r(const gsl_matrix_complex * QR, const gsl_matrix_co
     {
       GSL_ERROR ("M must be >= N", GSL_EBADLEN);
     }
-  else if (T->size1 > N || T->size2 != N)
+  else if (T->size1 == 0 || T->size1 > N || T->size2 != N)
     {
-      GSL_ERROR ("T matrix must be nb-by-N with nb <= N", GSL_EBADLEN);
+      GSL_ERROR ("T matrix must be nb-by-N with 1 <= nb <= N", GSL_EBADLEN);
     }
   else if (b->size != M)
     {
@@ -596,9 +596,9 @@ gsl_linalg_complex_QR_QHmat_r(const gsl_matrix_complex * QR, const gsl_matrix_co
     {
       GSL_ERROR ("M must be >= N", GSL_EBADLEN);
     }
-  else if (T->size1 > N || T->size2 != N)
+  else if (T->size1 == 0 || T->size1 > N || T->size2 != N)
     {
-      GSL_ERROR ("T matrix must be nb-by-N with nb <= N", GSL_EBADLEN);
+      GSL_ERROR ("T matrix must be nb-by-N with 1 <= nb <= N", GSL_EBADLEN);
     }
   else if (B->size1 != M)
     {

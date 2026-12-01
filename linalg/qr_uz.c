@@ -90,9 +90,9 @@ gsl_linalg_QR_UZ_decomp (gsl_matrix * S, gsl_matrix * A, gsl_matrix * T)
     {
       GSL_ERROR ("S and A must have same number of columns", GSL_EBADLEN);
     }
-  else if (T->size1 > N || T->size2 != N)
+  else if (T->size1 == 0 || T->size1 > N || T->size2 != N)
     {
-      GSL_ERROR ("T matrix must be nb-by-N with nb <= N", GSL_EBADLEN);
+      GSL_ERROR ("T matrix must be nb-by-N with 1 <= nb <= N", GSL_EBADLEN);
     }
   else if (T->size1 < N)
     {

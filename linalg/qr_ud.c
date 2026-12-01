@@ -94,9 +94,9 @@ gsl_linalg_QR_UD_decomp (gsl_matrix * U, const gsl_vector * D, gsl_matrix * Y, g
     {
       GSL_ERROR ("Y matrix does not match dimensions of U", GSL_EBADLEN);
     }
-  else if (T->size1 > N || T->size2 != N)
+  else if (T->size1 == 0 || T->size1 > N || T->size2 != N)
     {
-      GSL_ERROR ("T matrix must be nb-by-N with nb <= N", GSL_EBADLEN);
+      GSL_ERROR ("T matrix must be nb-by-N with 1 <= nb <= N", GSL_EBADLEN);
     }
   else if (T->size1 < N)
     {
@@ -333,9 +333,9 @@ gsl_linalg_QR_UD_lssolve (const gsl_matrix * R, const gsl_matrix * Y, const gsl_
     {
       GSL_ERROR ("Y and R must have same dimensions", GSL_EBADLEN);
     }
-  else if (T->size1 > N || T->size2 != N)
+  else if (T->size1 == 0 || T->size1 > N || T->size2 != N)
     {
-      GSL_ERROR ("T matrix must be nb-by-N with nb <= N", GSL_EBADLEN);
+      GSL_ERROR ("T matrix must be nb-by-N with 1 <= nb <= N", GSL_EBADLEN);
     }
   else if (M != b->size)
     {
@@ -392,9 +392,9 @@ gsl_linalg_QR_UD_lssvx (const gsl_matrix * R, const gsl_matrix * Y, const gsl_ma
     {
       GSL_ERROR ("Y and R must have same dimensions", GSL_EBADLEN);
     }
-  else if (T->size1 > N || T->size2 != N)
+  else if (T->size1 == 0 || T->size1 > N || T->size2 != N)
     {
-      GSL_ERROR ("T matrix must be nb-by-N with nb <= N", GSL_EBADLEN);
+      GSL_ERROR ("T matrix must be nb-by-N with 1 <= nb <= N", GSL_EBADLEN);
     }
   else if (M != x->size)
     {
@@ -440,9 +440,9 @@ gsl_linalg_QR_UD_QTvec(const gsl_matrix * Y, const gsl_matrix * T, gsl_vector * 
     {
       GSL_ERROR ("Y matrix must be square", GSL_ENOTSQR);
     }
-  else if (T->size1 > N || T->size2 != N)
+  else if (T->size1 == 0 || T->size1 > N || T->size2 != N)
     {
-      GSL_ERROR ("T matrix must be nb-by-N with nb <= N", GSL_EBADLEN);
+      GSL_ERROR ("T matrix must be nb-by-N with 1 <= nb <= N", GSL_EBADLEN);
     }
   else if (b->size != M)
     {

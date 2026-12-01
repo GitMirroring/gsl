@@ -57,7 +57,8 @@ static int svd_decomp_tall (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_
 static int svd_bidiag_blocked (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_vector * f,
                                gsl_matrix * work);
 static int svd_values_onestage (gsl_matrix * A, gsl_matrix * B, gsl_matrix * C, gsl_vector * S,
-                                gsl_vector * f, gsl_matrix * work);
+                                gsl_vector * f, gsl_matrix * wb, gsl_matrix * work);
+static int svd_form_Q (gsl_matrix * A, const size_t K, const gsl_vector * tau, gsl_matrix * work);
 
 /* Factorise a general M x N matrix A into,
  *
@@ -315,7 +316,7 @@ gsl_linalg_SV_values (gsl_matrix * A, gsl_matrix * B, gsl_matrix * C, gsl_vector
       gsl_vector_view f = gsl_matrix_subrow (work, 0, work->size2 - N, N - 1);
       gsl_matrix_view wb = gsl_matrix_submatrix (work, 0, 0, GSL_MIN (work->size1, SVD_BIDIAG_NB), M + N + 2);
 
-      return svd_values_onestage (A, B, C, S, &f.vector, &wb.matrix);
+      return svd_values_onestage (A, B, C, S, &f.vector, &wb.matrix, work);
     }
   else
     {
@@ -1268,21 +1269,65 @@ svd_bidiag_blocked (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_vector *
     gsl_vector_set (f, i, gsl_matrix_get (A, i, i + 1));
 
   /* U, in place */
-  j = ((N - 1) / nb) * nb;    /* first column of the last panel */
+  return svd_form_Q (A, N, &tU.vector, work);
+}
+
+/*
+svd_form_Q()
+  Form, in place, the first n columns of Q = H_0 H_1 ... H_{K-1} from the
+Householder vectors of a QR decomposition, with Level 3 BLAS
+
+Inputs: A    - m-by-n matrix, m >= n >= K; on input, the Householder
+               vectors in its first K columns below the diagonal (the rest
+               is not referenced); on output, the first n columns of Q
+        K    - number of Householder vectors, 1 <= K <= n
+        tau  - Householder scalars, length K
+        work - workspace, nb-by-L with L >= 2*nb + n, nb = min(work->size1, K)
+
+Notes:
+1) The columns are formed from the last panel of nb columns: with the
+panel's block reflector Q_j = I - Y T Y^T, Y = [ Y1 ; Y2 ] (Y1 unit lower
+triangular), the columns on the right are [ 0 ; Q' ] := Q_j [ 0 ; Q' ],
+and the panel's own columns are
+
+  Q_j [ I ; 0 ] = [ I - Y1 W ; -Y2 W ],   W = T Y1^T (upper triangular)
+
+2) Columns K to n-1 start as the columns of the identity
+*/
+
+static int
+svd_form_Q (gsl_matrix * A, const size_t K, const gsl_vector * tau, gsl_matrix * work)
+{
+  const size_t M = A->size1;
+  const size_t N = A->size2;
+  const size_t nb = GSL_MIN (work->size1, K);
+  int status;
+  size_t i, j;
+
+  if (K < N)
+    {
+      gsl_matrix_view A2 = gsl_matrix_submatrix (A, 0, K, M, N - K);
+
+      gsl_matrix_set_zero (&A2.matrix);
+      for (i = K; i < N; ++i)
+        gsl_matrix_set (A, i, i, 1.0);
+    }
+
+  j = ((K - 1) / nb) * nb;    /* first column of the last panel */
 
   for (;;)
     {
-      const size_t b = GSL_MIN (nb, N - j);
+      const size_t b = GSL_MIN (nb, K - j);
       const size_t m = M - j;
       const size_t nc = N - j - b;
       gsl_matrix_view Y = gsl_matrix_submatrix (A, j, j, m, b);
       gsl_matrix_view Y1 = gsl_matrix_submatrix (A, j, j, b, b);
-      gsl_vector_const_view tau = gsl_vector_const_subvector (&tU.vector, j, b);
+      gsl_vector_const_view t = gsl_vector_const_subvector (tau, j, b);
       gsl_matrix_view T = gsl_matrix_submatrix (work, 0, 0, b, b);
       gsl_matrix_view W = gsl_matrix_submatrix (work, 0, nb, b, b);
       size_t k;
 
-      status = gsl_linalg_QR_T (&Y.matrix, &tau.vector, &T.matrix);
+      status = gsl_linalg_QR_T (&Y.matrix, &t.vector, &T.matrix);
       if (status)
         return status;
 
@@ -1340,47 +1385,77 @@ Inputs: A - M-by-N matrix; destroyed
         C - N-by-KC matrix replaced by V^T C, or NULL
         S - (output) singular values, length N
         f - workspace, length N-1
-        work - workspace of gsl_linalg_bidiag_decomp2()
+        wb - workspace of gsl_linalg_bidiag_decomp2()
+        work - workspace of gsl_linalg_SV_values(), whose first nb rows and
+               nb + max(KB, KC) columns hold the triangular factor and the
+               workspace of a panel of Householder vectors
 */
 
 static int
 svd_values_onestage (gsl_matrix * A, gsl_matrix * B, gsl_matrix * C, gsl_vector * S, gsl_vector * f,
-                     gsl_matrix * work)
+                     gsl_matrix * wb, gsl_matrix * work)
 {
   const size_t M = A->size1;
   const size_t N = A->size2;
+  const size_t nb = GSL_MIN (work->size1, N);
   gsl_matrix_view Bt;
   int status;
   size_t j;
 
   /* Householder scalars of U_B in S, of V_B in f */
-  status = gsl_linalg_bidiag_decomp2 (A, S, f, work);
+  status = gsl_linalg_bidiag_decomp2 (A, S, f, wb);
   if (status)
     return status;
 
-  /* B <= U_B^T B */
+  /* B <= U_B^T B, one panel of nb Householder vectors at a time */
   if (B != NULL)
     {
-      for (j = 0; j < N; j++)
-        {
-          gsl_vector_const_view v = gsl_matrix_const_subcolumn (A, j, j, M - j);
-          gsl_matrix_view m = gsl_matrix_submatrix (B, j, 0, M - j, B->size2);
+      const size_t KB = B->size2;
 
-          gsl_linalg_householder_hm (gsl_vector_get (S, j), &v.vector, &m.matrix);
+      for (j = 0; j < N && KB > 0; j += nb)
+        {
+          const size_t b = GSL_MIN (nb, N - j);
+          gsl_matrix_const_view Y = gsl_matrix_const_submatrix (A, j, j, M - j, b);
+          gsl_vector_const_view tau = gsl_vector_const_subvector (S, j, b);
+          gsl_matrix_view T = gsl_matrix_submatrix (work, 0, 0, b, b);
+          gsl_matrix_view W = gsl_matrix_submatrix (work, 0, nb, b, KB);
+          gsl_matrix_view Bj = gsl_matrix_submatrix (B, j, 0, M - j, KB);
+
+          status = gsl_linalg_QR_T (&Y.matrix, &tau.vector, &T.matrix);
+          if (status)
+            return status;
+
+          status = gsl_linalg_QR_QTmat_r (&Y.matrix, &T.matrix, &Bj.matrix, &W.matrix);
+          if (status)
+            return status;
         }
 
-      Bt = gsl_matrix_submatrix (B, 0, 0, N, B->size2);
+      Bt = gsl_matrix_submatrix (B, 0, 0, N, KB);
     }
 
-  /* C <= V_B^T C */
+  /* C <= V_B^T C: V_B = diag(1, Q^T) for the LQ decomposition whose
+     Householder vectors are the rows of A(0:N-2,1:N-1), so V_B^T C = Q C */
   if (C != NULL)
     {
-      for (j = 0; j + 1 < N; j++)
-        {
-          gsl_vector_const_view v = gsl_matrix_const_subrow (A, j, j + 1, N - j - 1);
-          gsl_matrix_view m = gsl_matrix_submatrix (C, j + 1, 0, N - j - 1, C->size2);
+      const size_t KC = C->size2;
 
-          gsl_linalg_householder_hm (gsl_vector_get (f, j), &v.vector, &m.matrix);
+      for (j = 0; j + 1 < N && KC > 0; j += nb)
+        {
+          const size_t b = GSL_MIN (nb, N - 1 - j);
+          const size_t n = N - 1 - j;
+          gsl_matrix_const_view Y = gsl_matrix_const_submatrix (A, j, j + 1, b, n);
+          gsl_vector_const_view tau = gsl_vector_const_subvector (f, j, b);
+          gsl_matrix_view T = gsl_matrix_submatrix (work, 0, 0, b, b);
+          gsl_matrix_view W = gsl_matrix_submatrix (work, 0, nb, b, KC);
+          gsl_matrix_view Cj = gsl_matrix_submatrix (C, j + 1, 0, n, KC);
+
+          status = gsl_linalg_LQ_T (&Y.matrix, &tau.vector, &T.matrix);
+          if (status)
+            return status;
+
+          status = gsl_linalg_LQ_Qmat_r (&Y.matrix, &T.matrix, &Cj.matrix, &W.matrix);
+          if (status)
+            return status;
         }
     }
 
@@ -1465,7 +1540,23 @@ svd_wide (gsl_matrix * A, gsl_matrix * X, gsl_matrix * V, gsl_vector * S,
     return status;
 
   /* U' = Q R, R(i,i) = +/-1; column i of U := R(i,i) * column i of U */
-  gsl_linalg_QR_decomp (&AT.matrix, &tau.vector);
+  if (method == SVD_GOLUB_REINSCH2)
+    {
+      /* blocked QR, with T in the workspace X, and tau = diag(T) */
+      const size_t nb = GSL_MIN (X->size1, M);
+      gsl_matrix_view T = gsl_matrix_submatrix (X, 0, 0, nb, M);
+
+      status = gsl_linalg_QR_decomp_r (&AT.matrix, &T.matrix);
+      if (status)
+        return status;
+
+      for (i = 0; i < M; ++i)
+        gsl_vector_set (&tau.vector, i, gsl_matrix_get (&T.matrix, i % nb, i));
+    }
+  else
+    {
+      gsl_linalg_QR_decomp (&AT.matrix, &tau.vector);
+    }
 
   for (i = 0; i < M; ++i)
     {
@@ -1477,31 +1568,38 @@ svd_wide (gsl_matrix * A, gsl_matrix * X, gsl_matrix * V, gsl_vector * S,
     }
 
   /* V := Q, generated in place from the Householder vectors in V(:,0:M-1) */
-  {
-    gsl_matrix_view V2 = gsl_matrix_submatrix (V, 0, M, N, N - M);
-
-    gsl_matrix_set_zero (&V2.matrix);
-    for (k = 0; k < N - M; ++k)
-      gsl_matrix_set (V, M + k, M + k, 1.0);
-  }
-
-  for (i = M; i-- > 0; )
+  if (method == SVD_GOLUB_REINSCH2)
     {
-      const double ti = gsl_vector_get (&tau.vector, i);
-      gsl_vector_view vi = gsl_matrix_subcolumn (V, i, i, N - i);
-      gsl_matrix_view m = gsl_matrix_submatrix (V, i, i + 1, N - i, N - i - 1);
+      status = svd_form_Q (V, M, &tau.vector, X);
+      if (status)
+        return status;
+    }
+  else
+    {
+      gsl_matrix_view V2 = gsl_matrix_submatrix (V, 0, M, N, N - M);
 
-      /* apply H_i to the columns i+1:N-1 generated so far */
-      gsl_linalg_householder_hm (ti, &vi.vector, &m.matrix);
+      gsl_matrix_set_zero (&V2.matrix);
+      for (k = 0; k < N - M; ++k)
+        gsl_matrix_set (V, M + k, M + k, 1.0);
 
-      /* column i of Q = H_i e_i */
-      for (k = i + 1; k < N; ++k)
-        gsl_matrix_set (V, k, i, -ti * gsl_matrix_get (V, k, i));
+      for (i = M; i-- > 0; )
+        {
+          const double ti = gsl_vector_get (&tau.vector, i);
+          gsl_vector_view vi = gsl_matrix_subcolumn (V, i, i, N - i);
+          gsl_matrix_view m = gsl_matrix_submatrix (V, i, i + 1, N - i, N - i - 1);
 
-      gsl_matrix_set (V, i, i, 1.0 - ti);
+          /* apply H_i to the columns i+1:N-1 generated so far */
+          gsl_linalg_householder_hm (ti, &vi.vector, &m.matrix);
 
-      for (k = 0; k < i; ++k)
-        gsl_matrix_set (V, k, i, 0.0);
+          /* column i of Q = H_i e_i */
+          for (k = i + 1; k < N; ++k)
+            gsl_matrix_set (V, k, i, -ti * gsl_matrix_get (V, k, i));
+
+          gsl_matrix_set (V, i, i, 1.0 - ti);
+
+          for (k = 0; k < i; ++k)
+            gsl_matrix_set (V, k, i, 0.0);
+        }
     }
 
   /* zero singular values and columns of U beyond M */

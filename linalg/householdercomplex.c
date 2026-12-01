@@ -45,6 +45,8 @@
 
 #include <gsl/gsl_linalg.h>
 
+#include "householder_common.c"
+
 gsl_complex
 gsl_linalg_complex_householder_transform (gsl_vector_complex * v)
 {
@@ -52,66 +54,16 @@ gsl_linalg_complex_householder_transform (gsl_vector_complex * v)
      coefficient tau that annihilate v[1:n-1] */
 
   const size_t n = v->size;
-  
+  gsl_complex * alpha = gsl_vector_complex_ptr (v, 0);
+
   if (n == 1)
     {
-      gsl_complex alpha = gsl_vector_complex_get (v, 0) ;      
-      double absa = gsl_complex_abs (alpha);
-      double beta_r = - (GSL_REAL(alpha) >= 0 ? +1 : -1) * absa ;
-
-      gsl_complex tau;
-
-      if (beta_r == 0.0)
-        {
-          GSL_REAL(tau) = 0.0;
-          GSL_IMAG(tau) = 0.0;
-        }
-      else 
-        {
-          GSL_REAL(tau) = (beta_r - GSL_REAL(alpha)) / beta_r ;
-          GSL_IMAG(tau) = - GSL_IMAG(alpha) / beta_r ;
-
-          {
-            gsl_complex beta = gsl_complex_rect (beta_r, 0.0);
-            gsl_vector_complex_set (v, 0, beta) ;
-          }
-        }
-      
-      return tau;
+      return householder_complex_transform (alpha, NULL);
     }
   else
-    { 
-      gsl_complex tau ;
-      double beta_r;
-
-      gsl_vector_complex_view x = gsl_vector_complex_subvector (v, 1, n - 1) ; 
-      gsl_complex alpha = gsl_vector_complex_get (v, 0) ;            
-      double absa = gsl_complex_abs (alpha);
-      double xnorm = gsl_blas_dznrm2 (&x.vector);
-      
-      if (xnorm == 0 && GSL_IMAG(alpha) == 0) 
-        {
-          gsl_complex zero = gsl_complex_rect(0.0, 0.0);
-          return zero; /* tau = 0 */
-        }
-      
-      beta_r = - (GSL_REAL(alpha) >= 0 ? +1 : -1) * hypot(absa, xnorm) ;
-
-      GSL_REAL(tau) = (beta_r - GSL_REAL(alpha)) / beta_r ;
-      GSL_IMAG(tau) = - GSL_IMAG(alpha) / beta_r ;
-
-      {
-        gsl_complex amb = gsl_complex_sub_real(alpha, beta_r);
-        gsl_complex s = gsl_complex_inverse(amb);
-        gsl_blas_zscal (s, &x.vector);
-      }
-      
-      {
-        gsl_complex beta = gsl_complex_rect (beta_r, 0.0);
-        gsl_vector_complex_set (v, 0, beta) ;
-      }
-      
-      return tau;
+    {
+      gsl_vector_complex_view x = gsl_vector_complex_subvector (v, 1, n - 1);
+      return householder_complex_transform (alpha, &x.vector);
     }
 }
 
@@ -173,12 +125,13 @@ H = I - tau v v^H
 to a M-by-N matrix A from the left
 
 Inputs: tau  - Householder coefficient
-        v    - Householder vector, length M
+        v    - Householder vector, length M; its first element is taken
+               to be 1 and is not referenced
         A    - (input/output) M-by-N matrix on input; on output, H*A
         work - workspace, length N
 
 Notes:
-1) v(1) is modified but is restored on output
+1) To apply H^H, pass conj(tau)
 
 2) This routine replaces gsl_linalg_complex_householder_hm
 */
@@ -200,26 +153,97 @@ gsl_linalg_complex_householder_left(const gsl_complex tau, const gsl_vector_comp
     }
   else
     {
-      gsl_complex v0, mtau;
+      gsl_vector_complex_view a0 = gsl_matrix_complex_row(A, 0);
+      gsl_complex mtau;
 
       /* quick return */
       if (GSL_REAL(tau) == 0.0 && GSL_IMAG(tau) == 0.0)
         return GSL_SUCCESS;
 
-      v0 = gsl_vector_complex_get(v, 0);
-      v->data[0] = 1.0;
-      v->data[1] = 0.0;
+      GSL_SET_COMPLEX(&mtau, -GSL_REAL(tau), -GSL_IMAG(tau));
 
-      /* work := A^H v */
-      gsl_blas_zgemv(CblasConjTrans, GSL_COMPLEX_ONE, A, v, GSL_COMPLEX_ZERO, work);
+      /* work := A^H v = conj(A(0,:))^T + A(1:M-1,:)^H v(1:M-1) */
+      gsl_vector_complex_conj_memcpy(work, &a0.vector);
 
-      /* A := A - tau v work^H */
-      GSL_REAL(mtau) = -GSL_REAL(tau);
-      GSL_IMAG(mtau) = -GSL_IMAG(tau);
-      gsl_blas_zgerc(mtau, v, work, A);
+      if (M > 1)
+        {
+          gsl_vector_complex_const_view v1 = gsl_vector_complex_const_subvector(v, 1, M - 1);
+          gsl_matrix_complex_view A1 = gsl_matrix_complex_submatrix(A, 1, 0, M - 1, N);
 
-      v->data[0] = GSL_REAL(v0);
-      v->data[1] = GSL_IMAG(v0);
+          gsl_blas_zgemv(CblasConjTrans, GSL_COMPLEX_ONE, &A1.matrix, &v1.vector, GSL_COMPLEX_ONE, work);
+
+          /* A(1:M-1,:) -= tau v(1:M-1) work^H */
+          gsl_blas_zgerc(mtau, &v1.vector, work, &A1.matrix);
+        }
+
+      /* A(0,:) -= tau work^H */
+      gsl_vector_complex_conjugate(work);
+      gsl_blas_zaxpy(mtau, work, &a0.vector);
+
+      return GSL_SUCCESS;
+    }
+}
+
+/*
+gsl_linalg_complex_householder_right()
+  Apply a Householder reflector
+
+H = I - tau v v^H
+
+to a M-by-N matrix A from the right
+
+Inputs: tau  - Householder coefficient
+        v    - Householder vector, length N; its first element is taken
+               to be 1 and is not referenced
+        A    - (input/output) M-by-N matrix on input; on output, A*H
+        work - workspace, length M
+
+Notes:
+1) This routine replaces gsl_linalg_complex_householder_mh
+*/
+
+int
+gsl_linalg_complex_householder_right(const gsl_complex tau, const gsl_vector_complex * v,
+                                     gsl_matrix_complex * A, gsl_vector_complex * work)
+{
+  const size_t M = A->size1;
+  const size_t N = A->size2;
+
+  if (v->size != N)
+    {
+      GSL_ERROR ("matrix must match Householder vector dimensions", GSL_EBADLEN);
+    }
+  else if (work->size != M)
+    {
+      GSL_ERROR ("workspace must match matrix", GSL_EBADLEN);
+    }
+  else
+    {
+      gsl_vector_complex_view a0 = gsl_matrix_complex_column(A, 0);
+      gsl_complex mtau;
+
+      /* quick return */
+      if (GSL_REAL(tau) == 0.0 && GSL_IMAG(tau) == 0.0)
+        return GSL_SUCCESS;
+
+      GSL_SET_COMPLEX(&mtau, -GSL_REAL(tau), -GSL_IMAG(tau));
+
+      /* work := A v = A(:,0) + A(:,1:N-1) v(1:N-1) */
+      gsl_vector_complex_memcpy(work, &a0.vector);
+
+      if (N > 1)
+        {
+          gsl_vector_complex_const_view v1 = gsl_vector_complex_const_subvector(v, 1, N - 1);
+          gsl_matrix_complex_view A1 = gsl_matrix_complex_submatrix(A, 0, 1, M, N - 1);
+
+          gsl_blas_zgemv(CblasNoTrans, GSL_COMPLEX_ONE, &A1.matrix, &v1.vector, GSL_COMPLEX_ONE, work);
+
+          /* A(:,1:N-1) -= tau work v(1:N-1)^H */
+          gsl_blas_zgerc(mtau, work, &v1.vector, &A1.matrix);
+        }
+
+      /* A(:,0) -= tau work */
+      gsl_blas_zaxpy(mtau, work, &a0.vector);
 
       return GSL_SUCCESS;
     }

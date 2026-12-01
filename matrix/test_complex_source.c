@@ -966,6 +966,45 @@ FUNCTION (test, ops) (const size_t P, const size_t Q)
   }
 
   {
+    int uplo, diag;
+
+    for (uplo = 0; uplo < 2; uplo++)
+      {
+        for (diag = 0; diag < 2; diag++)
+          {
+            const CBLAS_UPLO_t Uplo = uplo ? CblasUpper : CblasLower;
+            const CBLAS_DIAG_t Diag = diag ? CblasNonUnit : CblasUnit;
+
+            FUNCTION (gsl_matrix, set_zero) (c);
+            FUNCTION (gsl_matrix, conjtrans_tricpy) (Uplo, Diag, c, a);
+
+            status = 0;
+
+            for (i = 0; i < Q; i++)
+              {
+                for (j = 0; j < P; j++)
+                  {
+                    /* c(i,j) = conj(a(j,i)) inside the triangle, zero elsewhere */
+                    const int inside = (i < GSL_MIN (P, Q) && j < GSL_MIN (P, Q)) &&
+                                       ((i == j) ? diag : (uplo ? (i > j) : (i < j)));
+                    BASE x = FUNCTION (gsl_matrix, get) (a, j, i);
+                    BASE y = FUNCTION (gsl_matrix, get) (c, i, j);
+
+                    if (inside && (GSL_REAL (x) != GSL_REAL (y) || GSL_IMAG (x) != -GSL_IMAG (y)))
+                      status = 1;
+
+                    if (!inside && (GSL_REAL (y) != 0 || GSL_IMAG (y) != 0))
+                      status = 1;
+                  }
+              }
+
+            gsl_test (status, NAME (gsl_matrix) "_conjtrans_tricpy %s %s", uplo ? "CblasUpper" : "CblasLower",
+                      diag ? "CblasNonUnit" : "CblasUnit");
+          }
+      }
+  }
+
+  {
     FUNCTION (gsl_matrix, set_zero) (m);
     FUNCTION (gsl_matrix, tricpy) (CblasLower, CblasUnit, m, a);
 

@@ -1445,7 +1445,17 @@ a matrix.
    This function makes the matrix :data:`dest` the conjugate transpose of the matrix
    :data:`src` by copying the complex conjugate elements of :data:`src` into :data:`dest`.  This
    function works for all complex matrices provided that the dimensions of the matrix
-   :data:`dest` match the transposed dimensions of the matrix :data:`src`.
+:data:`dest` match the transposed dimensions of the matrix :data:`src`.
+
+.. function:: int gsl_matrix_transpose_tricpy (CBLAS_UPLO_t Uplo_src, CBLAS_DIAG_t Diag, gsl_matrix * dest, const gsl_matrix * src)
+              int gsl_matrix_complex_conjtrans_tricpy (CBLAS_UPLO_t Uplo_src, CBLAS_DIAG_t Diag, gsl_matrix_complex * dest, const gsl_matrix_complex * src)
+
+   These functions copy the transpose (respectively the conjugate transpose) of the lower
+   (:data:`Uplo_src` = :code:`CblasLower`) or upper (:code:`CblasUpper`) triangle of the
+   leading :math:`\min(M,N)`-by-:math:`\min(M,N)` block of the :math:`M`-by-:math:`N` matrix
+   :data:`src` into the corresponding triangle of the :math:`N`-by-:math:`M` matrix :data:`dest`.
+   The diagonal is copied only if :data:`Diag` is :code:`CblasNonUnit`. The other elements of
+   :data:`dest` are not modified.
 
 Matrix operations
 -----------------

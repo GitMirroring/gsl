@@ -41,7 +41,7 @@ static size_t qrptc_panel (gsl_matrix_complex * A, const size_t j0, const size_t
                            int * signum, gsl_matrix_complex * work);
 
 /*
-gsl_linalg_complex_QRPT_decomp()
+gsl_linalg_complex_QRPT_decomp_r()
   QR decomposition with column pivoting, A P = Q R, using the blocked
 algorithm of Quintana-Orti, Sun and Bischof
 
@@ -53,7 +53,7 @@ Inputs: A      - M-by-N matrix; on output, R in the upper triangle (upper
                  Q = I - V T V^H for the first K columns of A
         p      - (output) permutation of length N
         signum - (output) sign of the permutation
-        work   - workspace, (nb+2)-by-N
+        work   - workspace, (nb+3)-by-N
 
 Return: success/error
 
@@ -61,13 +61,13 @@ Notes:
 1) See gsl_linalg_QRPT_decomp_r(). The update of the rest of the matrix
 within a panel is accumulated as A := A - V F^H, F = A^H V T~.
 
-2) The workspace holds F^H (rows 0 to nb-1), tau (row nb) and the
-partial column norms and the norms at their last computation (row nb+1,
-viewed as 2N real numbers).
+2) The workspace holds F^H (rows 0 to nb-1), the partial column norms
+(real parts of row nb), the norms at their last computation (real parts
+of row nb+1) and tau (row nb+2), as gsl_linalg_QRPT_decomp_r()
 */
 
 int
-gsl_linalg_complex_QRPT_decomp (gsl_matrix_complex * A, gsl_matrix_complex * T, gsl_permutation * p,
+gsl_linalg_complex_QRPT_decomp_r (gsl_matrix_complex * A, gsl_matrix_complex * T, gsl_permutation * p,
                                 int * signum, gsl_matrix_complex * work)
 {
   const size_t M = A->size1;
@@ -82,15 +82,16 @@ gsl_linalg_complex_QRPT_decomp (gsl_matrix_complex * A, gsl_matrix_complex * T, 
     {
       GSL_ERROR ("permutation size must be N", GSL_EBADLEN);
     }
-  else if (work->size1 != T->size1 + 2 || work->size2 != N)
+  else if (work->size1 != T->size1 + 3 || work->size2 != N)
     {
-      GSL_ERROR ("workspace must be (nb+2)-by-N", GSL_EBADLEN);
+      GSL_ERROR ("workspace must be (nb+3)-by-N", GSL_EBADLEN);
     }
   else
     {
       const size_t nb = T->size1;
-      gsl_vector_complex_view tau = gsl_matrix_complex_subrow (work, nb, 0, K);
-      gsl_vector_view vn = gsl_vector_view_array ((double *) gsl_matrix_complex_ptr (work, nb + 1, 0), 2 * N);
+      gsl_vector_view vn1 = gsl_vector_view_array_with_stride ((double *) gsl_matrix_complex_ptr (work, nb, 0), 2, N);
+      gsl_vector_view vn2 = gsl_vector_view_array_with_stride ((double *) gsl_matrix_complex_ptr (work, nb + 1, 0), 2, N);
+      gsl_vector_complex_view tau = gsl_matrix_complex_subrow (work, nb + 2, 0, K);
       gsl_matrix_complex_view QR = gsl_matrix_complex_submatrix (A, 0, 0, M, K);
       size_t j;
 
@@ -102,8 +103,8 @@ gsl_linalg_complex_QRPT_decomp (gsl_matrix_complex * A, gsl_matrix_complex * T, 
           gsl_vector_complex_view c = gsl_matrix_complex_column (A, j);
           double x = gsl_blas_dznrm2 (&c.vector);
 
-          gsl_vector_set (&vn.vector, j, x);
-          gsl_vector_set (&vn.vector, N + j, x);
+          gsl_vector_set (&vn1.vector, j, x);
+          gsl_vector_set (&vn2.vector, j, x);
         }
 
       j = 0;
@@ -118,9 +119,9 @@ gsl_linalg_complex_QRPT_decomp (gsl_matrix_complex * A, gsl_matrix_complex * T, 
 }
 
 /*
-gsl_linalg_complex_QRPT_solve()
+gsl_linalg_complex_QRPT_solve_r()
   Solve the square system A x = b using the factorization A P = Q R from
-gsl_linalg_complex_QRPT_decomp(): R z = Q^H b, x = P z
+gsl_linalg_complex_QRPT_decomp_r(): R z = Q^H b, x = P z
 
 Inputs: QR - N-by-N QRPT factored matrix
         T  - nb-by-N block reflector
@@ -130,7 +131,7 @@ Inputs: QR - N-by-N QRPT factored matrix
 */
 
 int
-gsl_linalg_complex_QRPT_solve (const gsl_matrix_complex * QR, const gsl_matrix_complex * T,
+gsl_linalg_complex_QRPT_solve_r (const gsl_matrix_complex * QR, const gsl_matrix_complex * T,
                                const gsl_permutation * p, const gsl_vector_complex * b,
                                gsl_vector_complex * x)
 {
@@ -154,22 +155,22 @@ gsl_linalg_complex_QRPT_solve (const gsl_matrix_complex * QR, const gsl_matrix_c
 }
 
 /*
-gsl_linalg_complex_QRPT_lssolve()
+gsl_linalg_complex_QRPT_lssolve_r()
   Least squares solution of the overdetermined system A x = b, M >= N,
-A of full column rank; see gsl_linalg_complex_QRPT_lssolve2()
+A of full column rank; see gsl_linalg_complex_QRPT_lssolve2_r()
 */
 
 int
-gsl_linalg_complex_QRPT_lssolve (const gsl_matrix_complex * QR, const gsl_matrix_complex * T,
+gsl_linalg_complex_QRPT_lssolve_r (const gsl_matrix_complex * QR, const gsl_matrix_complex * T,
                                  const gsl_permutation * p, const gsl_vector_complex * b,
                                  gsl_vector_complex * x, gsl_vector_complex * residual,
                                  gsl_vector_complex * work)
 {
-  return gsl_linalg_complex_QRPT_lssolve2 (QR, T, p, b, QR->size2, x, residual, work);
+  return gsl_linalg_complex_QRPT_lssolve2_r (QR, T, p, b, QR->size2, x, residual, work);
 }
 
 /*
-gsl_linalg_complex_QRPT_lssolve2()
+gsl_linalg_complex_QRPT_lssolve2_r()
   Least squares solution of the overdetermined system A x = b, M >= N,
 using the leading rank-by-rank block R11 of R: the basic solution
 x = P [ R11^{-1} (Q^H b)(0:rank-1) ; 0 ]
@@ -185,7 +186,7 @@ Inputs: QR       - M-by-N QRPT factored matrix
 */
 
 int
-gsl_linalg_complex_QRPT_lssolve2 (const gsl_matrix_complex * QR, const gsl_matrix_complex * T,
+gsl_linalg_complex_QRPT_lssolve2_r (const gsl_matrix_complex * QR, const gsl_matrix_complex * T,
                                   const gsl_permutation * p, const gsl_vector_complex * b,
                                   const size_t rank, gsl_vector_complex * x,
                                   gsl_vector_complex * residual, gsl_vector_complex * work)
@@ -344,12 +345,12 @@ qrptc_panel (gsl_matrix_complex * A, const size_t j0, const size_t b, gsl_permut
   const size_t N = A->size2;
   const size_t m = M - j0;
   const size_t n = N - j0;
-  const size_t nb = work->size1 - 2;
+  const size_t nb = work->size1 - 3;
   const double tol3z = sqrt (GSL_DBL_EPSILON);
   gsl_matrix_complex_view Av = gsl_matrix_complex_submatrix (A, j0, j0, m, n);
   gsl_matrix_complex_view Gv = gsl_matrix_complex_submatrix (work, 0, 0, b, n);
-  gsl_vector_view vn1v = gsl_vector_view_array ((double *) gsl_matrix_complex_ptr (work, nb + 1, 0) + j0, n);
-  gsl_vector_view vn2v = gsl_vector_view_array ((double *) gsl_matrix_complex_ptr (work, nb + 1, 0) + N + j0, n);
+  gsl_vector_view vn1v = gsl_vector_view_array_with_stride ((double *) gsl_matrix_complex_ptr (work, nb, j0), 2, n);
+  gsl_vector_view vn2v = gsl_vector_view_array_with_stride ((double *) gsl_matrix_complex_ptr (work, nb + 1, j0), 2, n);
   gsl_matrix_complex * Al = &Av.matrix;
   gsl_matrix_complex * G = &Gv.matrix;
   gsl_vector * vn1 = &vn1v.vector;
@@ -396,7 +397,7 @@ qrptc_panel (gsl_matrix_complex * A, const size_t j0, const size_t b, gsl_permut
 
       /* Householder reflector of the pivot column: H^H x = beta e_1, beta real */
       tauk = gsl_linalg_complex_householder_transform (&v.vector);
-      gsl_matrix_complex_set (work, nb, j0 + k, tauk);
+      gsl_matrix_complex_set (work, nb + 2, j0 + k, tauk);
       akk = gsl_vector_complex_get (&v.vector, 0);
       gsl_vector_complex_set (&v.vector, 0, GSL_COMPLEX_ONE);
 

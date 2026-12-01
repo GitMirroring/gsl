@@ -388,7 +388,7 @@ Inputs: tau  - Householder coefficient
         work - workspace, length M
 
 Notes:
-1) v(1) is modified but is restored on output
+1) The first element of v is taken to be 1 and is not referenced
 
 2) This routine replaces gsl_linalg_householder_mh
 */
@@ -409,22 +409,28 @@ gsl_linalg_householder_right(const double tau, const gsl_vector * v, gsl_matrix 
     }
   else
     {
-      double v0;
+      gsl_vector_view a0 = gsl_matrix_column(A, 0);
 
       /* quick return */
       if (tau == 0.0)
         return GSL_SUCCESS;
 
-      v0 = gsl_vector_get(v, 0);
-      v->data[0] = 1.0;
+      /* work := A v = A(:,0) + A(:,1:N-1) v(1:N-1) */
+      gsl_vector_memcpy(work, &a0.vector);
 
-      /* work := A v */
-      gsl_blas_dgemv(CblasNoTrans, 1.0, A, v, 0.0, work);
+      if (N > 1)
+        {
+          gsl_vector_const_view v1 = gsl_vector_const_subvector(v, 1, N - 1);
+          gsl_matrix_view A1 = gsl_matrix_submatrix(A, 0, 1, M, N - 1);
 
-      /* A := A - tau work v^T */
-      gsl_blas_dger(-tau, work, v, A);
+          gsl_blas_dgemv(CblasNoTrans, 1.0, &A1.matrix, &v1.vector, 1.0, work);
 
-      v->data[0] = v0;
+          /* A(:,1:N-1) -= tau work v(1:N-1)^T */
+          gsl_blas_dger(-tau, work, &v1.vector, &A1.matrix);
+        }
+
+      /* A(:,0) -= tau work */
+      gsl_blas_daxpy(-tau, work, &a0.vector);
 
       return GSL_SUCCESS;
     }

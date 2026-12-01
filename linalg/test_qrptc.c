@@ -17,7 +17,7 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA.
  */
 
-/* tests of gsl_linalg_complex_QRPT_decomp() and its solvers */
+/* tests of gsl_linalg_complex_QRPT_decomp_r() and its solvers */
 
 /*
 factor A with panels of nb columns and check Q R = A P, the real
@@ -34,7 +34,7 @@ test_QRPTc_decomp_eps (const gsl_matrix_complex * A, gsl_matrix_complex * QRPT, 
   const size_t K = GSL_MIN (M, N);
   const size_t nb = T->size1;
   gsl_matrix_complex_view QR = gsl_matrix_complex_submatrix (QRPT, 0, 0, M, K);
-  gsl_matrix_complex * work = gsl_matrix_complex_alloc (nb + 2, N);
+  gsl_matrix_complex * work = gsl_matrix_complex_alloc (nb + 3, N);
   gsl_matrix_complex * B = gsl_matrix_complex_calloc (M, N);
   gsl_matrix_complex * AP = gsl_matrix_complex_alloc (M, N);
   gsl_matrix_complex * wq = gsl_matrix_complex_alloc (K, N);
@@ -45,7 +45,7 @@ test_QRPTc_decomp_eps (const gsl_matrix_complex * A, gsl_matrix_complex * QRPT, 
   sprintf (str, "%s (%lu,%lu) nb=%lu", desc, (unsigned long) M, (unsigned long) N, (unsigned long) nb);
 
   gsl_matrix_complex_memcpy (QRPT, A);
-  s += gsl_linalg_complex_QRPT_decomp (QRPT, T, p, &signum, work);
+  s += gsl_linalg_complex_QRPT_decomp_r (QRPT, T, p, &signum, work);
 
   gsl_test (signum != ((gsl_permutation_inversions (p) % 2) ? -1 : 1), "%s: signum", str);
 
@@ -193,7 +193,7 @@ test_QRPTc_decomp (gsl_rng * r)
 }
 
 /*
-gsl_linalg_complex_QRPT_solve(), _lssolve(), _lssolve2() and _rcond():
+gsl_linalg_complex_QRPT_solve_r(), _lssolve(), _lssolve2() and _rcond():
 the solution of a square system reproduces b; the least squares residual
 is b - A x and orthogonal to the range of A; the solution with rank r
 equals the full rank least squares solution of the first r pivoted
@@ -234,7 +234,7 @@ test_QRPTc_solve (gsl_rng * r)
       if (M == N)
         {
           /* A x = b */
-          s += gsl_linalg_complex_QRPT_solve (QRPT, T, p, b, x);
+          s += gsl_linalg_complex_QRPT_solve_r (QRPT, T, p, b, x);
           gsl_vector_complex_memcpy (res, b);
           gsl_blas_zgemv (CblasNoTrans, GSL_COMPLEX_NEGONE, A, x, GSL_COMPLEX_ONE, res);
           gsl_test (gsl_blas_dznrm2 (res) > eps * gsl_blas_dznrm2 (x) * N,
@@ -243,7 +243,7 @@ test_QRPTc_solve (gsl_rng * r)
         }
 
       /* full rank least squares */
-      s += gsl_linalg_complex_QRPT_lssolve (QRPT, T, p, b, x, res, wv);
+      s += gsl_linalg_complex_QRPT_lssolve_r (QRPT, T, p, b, x, res, wv);
 
       gsl_vector_complex_memcpy (res2, b);
       gsl_blas_zgemv (CblasNoTrans, GSL_COMPLEX_NEGONE, A, x, GSL_COMPLEX_ONE, res2);
@@ -268,7 +268,7 @@ test_QRPTc_solve (gsl_rng * r)
           gsl_vector_complex * wr2 = gsl_vector_complex_alloc (rank);
           double xnorm;
 
-          s += gsl_linalg_complex_QRPT_lssolve2 (QRPT, T, p, b, rank, x, res, wv);
+          s += gsl_linalg_complex_QRPT_lssolve2_r (QRPT, T, p, b, rank, x, res, wv);
 
           for (j = 0; j < rank; ++j)
             {

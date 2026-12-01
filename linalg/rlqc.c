@@ -281,12 +281,42 @@ gsl_linalg_complex_LQ_unpack_r (const gsl_matrix_complex * LQ, const gsl_matrix_
 
       gsl_matrix_complex_set_identity(Q);
 
+      /*
+       * Q(i:N-1,i:N-1) := (I - ct y y^H) Q(i:N-1,i:N-1), ct = conj(tau_i),
+       * y = [ 1 ; y1 ]: column i and row i of Q(i:,i:) are still those of
+       * the identity, so with w = Q(i+1:,i+1:)^H y1, computed in the zero
+       * part Q(i+1:N-1,i) of column i,
+       *
+       *   Q(i,i+1:)   = -ct w^H
+       *   Q(i+1:,i+1:) -= ct y1 w^H
+       *   Q(i:,i)     = [ 1 - ct ; -ct y1 ]
+       */
       for (i = M; i-- > 0; )
         {
-          gsl_vector_complex_const_view y = gsl_matrix_complex_const_subrow(LQ, i, i, N - i);
-          gsl_matrix_complex_view m = gsl_matrix_complex_submatrix(Q, i, i, N - i, N - i);
           const gsl_complex ti = gsl_complex_conjugate(gsl_matrix_complex_get(T, i % nb, i));
-          gsl_linalg_complex_householder_hm(ti, &y.vector, &m.matrix);
+          const gsl_complex mti = gsl_complex_negative(ti);
+          const size_t n = N - i - 1;
+
+          if (n > 0)
+            {
+              gsl_vector_complex_const_view y1 = gsl_matrix_complex_const_subrow(LQ, i, i + 1, n);
+              gsl_vector_complex_view w = gsl_matrix_complex_subcolumn(Q, i, i + 1, n);
+              gsl_vector_complex_view qi = gsl_matrix_complex_subrow(Q, i, i + 1, n);
+              gsl_matrix_complex_view Q22 = gsl_matrix_complex_submatrix(Q, i + 1, i + 1, n, n);
+              size_t j;
+
+              gsl_blas_zgemv(CblasConjTrans, GSL_COMPLEX_ONE, &Q22.matrix, &y1.vector, GSL_COMPLEX_ZERO, &w.vector);
+              gsl_blas_zgerc(mti, &y1.vector, &w.vector, &Q22.matrix);
+
+              for (j = 0; j < n; ++j)
+                {
+                  const gsl_complex wj = gsl_vector_complex_get(&w.vector, j);
+                  gsl_vector_complex_set(&qi.vector, j, gsl_complex_mul(mti, gsl_complex_conjugate(wj)));
+                  gsl_vector_complex_set(&w.vector, j, gsl_complex_mul(mti, gsl_vector_complex_get(&y1.vector, j)));
+                }
+            }
+
+          gsl_matrix_complex_set(Q, i, i, gsl_complex_sub(GSL_COMPLEX_ONE, ti));
         }
 
       gsl_matrix_complex_transpose(Q);

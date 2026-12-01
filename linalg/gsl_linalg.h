@@ -139,6 +139,11 @@ int gsl_linalg_complex_householder_left (const gsl_complex tau,
                                          gsl_matrix_complex * A,
                                          gsl_vector_complex * work);
 
+int gsl_linalg_complex_householder_right (const gsl_complex tau,
+                                          const gsl_vector_complex * v,
+                                          gsl_matrix_complex * A,
+                                          gsl_vector_complex * work);
+
 /* Hessenberg reduction */
 
 int gsl_linalg_hessenberg_decomp(gsl_matrix *A, gsl_vector *tau);
@@ -431,16 +436,16 @@ int gsl_linalg_QRPT_decomp (gsl_matrix * A,
 
 int gsl_linalg_QRPT_decomp_r (gsl_matrix * A, gsl_matrix * T, gsl_permutation * p, int * signum, gsl_matrix * work);
 
-int gsl_linalg_complex_QRPT_decomp (gsl_matrix_complex * A, gsl_matrix_complex * T, gsl_permutation * p,
+int gsl_linalg_complex_QRPT_decomp_r (gsl_matrix_complex * A, gsl_matrix_complex * T, gsl_permutation * p,
                                     int * signum, gsl_matrix_complex * work);
-int gsl_linalg_complex_QRPT_solve (const gsl_matrix_complex * QR, const gsl_matrix_complex * T,
+int gsl_linalg_complex_QRPT_solve_r (const gsl_matrix_complex * QR, const gsl_matrix_complex * T,
                                    const gsl_permutation * p, const gsl_vector_complex * b,
                                    gsl_vector_complex * x);
-int gsl_linalg_complex_QRPT_lssolve (const gsl_matrix_complex * QR, const gsl_matrix_complex * T,
+int gsl_linalg_complex_QRPT_lssolve_r (const gsl_matrix_complex * QR, const gsl_matrix_complex * T,
                                      const gsl_permutation * p, const gsl_vector_complex * b,
                                      gsl_vector_complex * x, gsl_vector_complex * residual,
                                      gsl_vector_complex * work);
-int gsl_linalg_complex_QRPT_lssolve2 (const gsl_matrix_complex * QR, const gsl_matrix_complex * T,
+int gsl_linalg_complex_QRPT_lssolve2_r (const gsl_matrix_complex * QR, const gsl_matrix_complex * T,
                                       const gsl_permutation * p, const gsl_vector_complex * b,
                                       const size_t rank, gsl_vector_complex * x,
                                       gsl_vector_complex * residual, gsl_vector_complex * work);

@@ -6,7 +6,7 @@ AM_CPPFLAGS = -I$(top_srcdir)
 
 libgsllinalg_la_SOURCES = cod.c condest.c invtri.c invtri_complex.c multiply.c exponential.c tridiag.c tridiag.h lu.c lu_band.c luc.c hh.c ql.c qr.c qr_band.c qrc.c qrpt.c qrptc.c qr_ud.c qr_ur.c qr_uu.c qr_uz.c qr_uc.c rqr.c rqrc.c rlq.c rlqc.c lq.c ptlq.c svd.c svdc.c householder.c householdercomplex.c hessenberg.c hesstri.c cholesky.c choleskyc.c mcholesky.c pcholesky.c cholesky_band.c ldlt.c ldlt_band.c symmtd.c hermtd.c bidiag.c bidiagc.c bband.c bbandc.c balance.c balancemat.c inline.c trimult.c trimult_complex.c
 
-noinst_HEADERS = apply_givens.c cholesky_common.c lu_pivots.h recurse.h svdstep.c tridiag.h test_bband.c test_cholesky.c test_choleskyc.c test_cod.c test_common.c test_ldlt.c test_lu.c test_lu_band.c test_luc.c test_lq.c test_lqc.c test_qrpt.c test_qrptc.c test_ql.c test_qr.c test_qr_band.c test_qrc.c test_svd.c test_tri.c
+noinst_HEADERS = apply_givens.c householder_common.c cholesky_common.c lu_pivots.h recurse.h svdstep.c tridiag.h test_bband.c test_cholesky.c test_choleskyc.c test_cod.c test_common.c test_ldlt.c test_lu.c test_lu_band.c test_luc.c test_lq.c test_lqc.c test_qrpt.c test_qrptc.c test_ql.c test_qr.c test_qr_band.c test_qrc.c test_svd.c test_tri.c
 
 TESTS = $(check_PROGRAMS)
 

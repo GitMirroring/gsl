@@ -3320,9 +3320,11 @@ main(void)
 
   gsl_test(test_QR_band_decomp(r),       "Banded QR Decomposition");
 
+  gsl_test(test_QR_args(r),              "QR argument checks, singular tri_rcond");
   gsl_test(test_QR_UR_decomp(r),         "QR_UR Decomposition");
   gsl_test(test_QR_UZ_decomp(r),         "QR_UZ Decomposition");
   gsl_test(test_QR_UU_decomp(r),         "QR_UU Decomposition");
+  gsl_test(test_complex_householder(r),  "Complex Householder transform, left, right");
   gsl_test(test_QRc_U_decomp(r),         "Complex QR_UR/UZ/UU Decomposition");
   gsl_test(test_tri_rcond_complex(r),    "Complex triangular condition number");
   gsl_test(test_QR_UD_decomp(r),         "QR_UD Decomposition");

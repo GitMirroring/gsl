@@ -1043,7 +1043,7 @@ This basic solution is not guaranteed to be the minimum norm solution unless
    :data:`p`) computed by :func:`gsl_linalg_QRPT_decomp_r`, applying :math:`Q`
    with Level 3 BLAS. The workspace :data:`work` has length :math:`N`.
 
-.. function:: int gsl_linalg_complex_QRPT_decomp (gsl_matrix_complex * A, gsl_matrix_complex * T, gsl_permutation * p, int * signum, gsl_matrix_complex * work)
+.. function:: int gsl_linalg_complex_QRPT_decomp_r (gsl_matrix_complex * A, gsl_matrix_complex * T, gsl_permutation * p, int * signum, gsl_matrix_complex * work)
 
    This function computes the :math:`QRP^T` decomposition :math:`A = Q R P^T` of the
    complex :math:`M`-by-:math:`N` matrix :data:`A`, in the same way as
@@ -1051,16 +1051,16 @@ This basic solution is not guaranteed to be the minimum norm solution unless
    the first :math:`K = \min(M,N)` columns of :data:`A`, in the format of
    :func:`gsl_linalg_complex_QR_decomp_r`, and the diagonal of :math:`R` is real. The
    block reflector :data:`T` is :math:`n_b`-by-:math:`K` with :math:`1 \le n_b \le K`,
-   and the workspace :data:`work` is :math:`(n_b + 2)`-by-:math:`N`.
+   and the workspace :data:`work` is :math:`(n_b + 3)`-by-:math:`N`.
 
-.. function:: int gsl_linalg_complex_QRPT_solve (const gsl_matrix_complex * QR, const gsl_matrix_complex * T, const gsl_permutation * p, const gsl_vector_complex * b, gsl_vector_complex * x)
-              int gsl_linalg_complex_QRPT_lssolve (const gsl_matrix_complex * QR, const gsl_matrix_complex * T, const gsl_permutation * p, const gsl_vector_complex * b, gsl_vector_complex * x, gsl_vector_complex * residual, gsl_vector_complex * work)
-              int gsl_linalg_complex_QRPT_lssolve2 (const gsl_matrix_complex * QR, const gsl_matrix_complex * T, const gsl_permutation * p, const gsl_vector_complex * b, const size_t rank, gsl_vector_complex * x, gsl_vector_complex * residual, gsl_vector_complex * work)
+.. function:: int gsl_linalg_complex_QRPT_solve_r (const gsl_matrix_complex * QR, const gsl_matrix_complex * T, const gsl_permutation * p, const gsl_vector_complex * b, gsl_vector_complex * x)
+              int gsl_linalg_complex_QRPT_lssolve_r (const gsl_matrix_complex * QR, const gsl_matrix_complex * T, const gsl_permutation * p, const gsl_vector_complex * b, gsl_vector_complex * x, gsl_vector_complex * residual, gsl_vector_complex * work)
+              int gsl_linalg_complex_QRPT_lssolve2_r (const gsl_matrix_complex * QR, const gsl_matrix_complex * T, const gsl_permutation * p, const gsl_vector_complex * b, const size_t rank, gsl_vector_complex * x, gsl_vector_complex * residual, gsl_vector_complex * work)
 
    These functions are the complex versions of :func:`gsl_linalg_QRPT_solve_r`,
    :func:`gsl_linalg_QRPT_lssolve_r` and :func:`gsl_linalg_QRPT_lssolve2_r`, using the
    decomposition (:data:`QR`, :data:`T`, :data:`p`) computed by
-   :func:`gsl_linalg_complex_QRPT_decomp`.
+   :func:`gsl_linalg_complex_QRPT_decomp_r`.
 
 .. function:: size_t gsl_linalg_complex_QRPT_rank (const gsl_matrix_complex * QR, const double tol)
               int gsl_linalg_complex_QRPT_rcond (const gsl_matrix_complex * QR, double * rcond, gsl_vector * work)
@@ -2529,14 +2529,39 @@ Householder transformations efficiently.
               gsl_complex gsl_linalg_complex_householder_transform (gsl_vector_complex * w)
 
    This function prepares a Householder transformation :math:`H = I - \tau v v^T`
+   (:math:`H = I - \tau v v^H` in the complex case)
    which can be used to zero all the elements of the input vector :data:`w`
    except the first. On output the Householder vector :data:`v` is stored in
    :data:`w` and the scalar :math:`\tau` is returned. The householder vector
    :data:`v` is normalized so that :code:`v[0] = 1`, however this 1 is not
    stored in the output vector. Instead, :code:`w[0]` is set to
-   the first element of the transformed vector, so that if
-   :math:`u = H w`, :code:`w[0] = u[0]` on output and the remainder
-   of :math:`u` is zero.
+   the first element :math:`\beta` of the transformed vector, so that
+   :math:`H w = \beta e_1` on output.
+
+   In the complex case :math:`H` is not Hermitian; the function computes
+   :math:`H` such that :math:`H^H w = \beta e_1` with :math:`\beta` real, the
+   convention of |lapack|. :math:`H^H` is applied by passing the complex conjugate
+   of :math:`\tau` to the functions below. If :data:`w` is a real multiple of
+   :math:`e_1`, :math:`\tau = 0` and :math:`H = I`. Tiny (subnormal) vectors are
+   scaled internally so that the result is accurate.
+
+.. function:: int gsl_linalg_householder_left (const double tau, const gsl_vector * v, gsl_matrix * A, gsl_vector * work)
+              int gsl_linalg_complex_householder_left (const gsl_complex tau, const gsl_vector_complex * v, gsl_matrix_complex * A, gsl_vector_complex * work)
+
+   These functions apply the Householder matrix :math:`H` defined by the scalar
+   :data:`tau` and the vector :data:`v` to the left-hand side of the :math:`M`-by-:math:`N`
+   matrix :data:`A`, using Level 2 BLAS. On output the result :math:`H A` is stored in
+   :data:`A`. The workspace :data:`work` has length :math:`N`. The real function uses
+   :code:`v[0]` as stored, so it must be set to 1 by the caller; the complex function
+   takes :code:`v[0]` to be 1 and does not reference it.
+
+.. function:: int gsl_linalg_householder_right (const double tau, const gsl_vector * v, gsl_matrix * A, gsl_vector * work)
+              int gsl_linalg_complex_householder_right (const gsl_complex tau, const gsl_vector_complex * v, gsl_matrix_complex * A, gsl_vector_complex * work)
+
+   These functions apply the Householder matrix :math:`H` defined by the scalar
+   :data:`tau` and the vector :data:`v` to the right-hand side of the :math:`M`-by-:math:`N`
+   matrix :data:`A`, using Level 2 BLAS. On output the result :math:`A H` is stored in
+   :data:`A`. The workspace :data:`work` has length :math:`M`. :code:`v[0]` is taken to be 1.
 
 .. function:: int gsl_linalg_householder_hm (double tau, const gsl_vector * v, gsl_matrix * A)
               int gsl_linalg_complex_householder_hm (gsl_complex tau, const gsl_vector_complex * v, gsl_matrix_complex * A)
@@ -2544,6 +2569,7 @@ Householder transformations efficiently.
    This function applies the Householder matrix :math:`H` defined by the
    scalar :data:`tau` and the vector :data:`v` to the left-hand side of the
    matrix :data:`A`. On output the result :math:`H A` is stored in :data:`A`.
+   The complex function is deprecated; use :func:`gsl_linalg_complex_householder_left`.
 
 .. function:: int gsl_linalg_householder_mh (double tau, const gsl_vector * v, gsl_matrix * A)
               int gsl_linalg_complex_householder_mh (gsl_complex tau, const gsl_vector_complex * v, gsl_matrix_complex * A)
@@ -2551,6 +2577,7 @@ Householder transformations efficiently.
    This function applies the Householder matrix :math:`H` defined by the
    scalar :data:`tau` and the vector :data:`v` to the right-hand side of the
    matrix :data:`A`. On output the result :math:`A H` is stored in :data:`A`.
+   The complex function is deprecated; use :func:`gsl_linalg_complex_householder_right`.
 
 .. function:: int gsl_linalg_householder_hv (double tau, const gsl_vector * v, gsl_vector * w)
               int gsl_linalg_complex_householder_hv (gsl_complex tau, const gsl_vector_complex * v, gsl_vector_complex * w)

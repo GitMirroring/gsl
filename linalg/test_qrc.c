@@ -1153,3 +1153,133 @@ test_tri_rcond_complex(gsl_rng * r)
 
   return s;
 }
+
+/*
+ * gsl_linalg_complex_householder_transform(), _left() and _right():
+ * H^H x = beta e_1 with beta real and |beta| = ||x||, tau = 0 for a real
+ * multiple of e_1, |tau - 1| <= 1; for tiny (subnormal) and huge vectors
+ * (no overflow or NaN, and the accuracy allowed by the data);
+ * left and right against the explicit matrix H = I - tau v v^H
+ */
+static int
+test_complex_householder(gsl_rng * r)
+{
+  int s = 0;
+  const double scales[] = { 1.0, 1.0e-310, 1.0e-200, 1.0e300 };
+  size_t n, k, i, j;
+
+  for (n = 1; n <= 12; ++n)
+    {
+      for (k = 0; k < sizeof(scales) / sizeof(scales[0]); ++k)
+        {
+          const double sc = scales[k];
+          /* subnormal data have fewer significant digits */
+          const double tol = (sc < GSL_DBL_MIN) ? 1.0e-11 : 1.0e2 * n * GSL_DBL_EPSILON;
+          gsl_vector_complex * x = gsl_vector_complex_alloc(n);
+          gsl_vector_complex * v = gsl_vector_complex_alloc(n);
+          gsl_matrix_complex * X = gsl_matrix_complex_alloc(n, 1);
+          gsl_vector_complex * w = gsl_vector_complex_alloc(1);
+          gsl_complex tau, beta;
+          double xnorm;
+          char desc[64];
+
+          sprintf(desc, "complex householder_transform n=%lu scale=%g", (unsigned long) n, sc);
+
+          for (i = 0; i < n; ++i)
+            gsl_vector_complex_set(x, i, gsl_complex_rect(sc * (2.0 * gsl_rng_uniform(r) - 1.0),
+                                                          sc * (2.0 * gsl_rng_uniform(r) - 1.0)));
+
+          xnorm = gsl_blas_dznrm2(x);
+          gsl_vector_complex_memcpy(v, x);
+          tau = gsl_linalg_complex_householder_transform(v);
+          beta = gsl_vector_complex_get(v, 0);
+
+          gsl_test(!gsl_finite(GSL_REAL(tau)) || !gsl_finite(GSL_IMAG(tau)), "%s: tau finite", desc);
+          gsl_test_abs(GSL_IMAG(beta), 0.0, 0.0, "%s: beta real", desc);
+          gsl_test_abs(fabs(GSL_REAL(beta)) / sc, xnorm / sc, tol * xnorm / sc, "%s: |beta|", desc);
+          gsl_test(gsl_complex_abs(gsl_complex_sub_real(tau, 1.0)) > 1.0 + 1.0e-14, "%s: |tau - 1| <= 1", desc);
+
+          /* H^H x = beta e_1 */
+          for (i = 0; i < n; ++i)
+            gsl_matrix_complex_set(X, i, 0, gsl_vector_complex_get(x, i));
+
+          s += gsl_linalg_complex_householder_left(gsl_complex_conjugate(tau), v, X, w);
+
+          for (i = 0; i < n; ++i)
+            {
+              const gsl_complex e = gsl_complex_sub(gsl_matrix_complex_get(X, i, 0),
+                                                    (i == 0) ? beta : GSL_COMPLEX_ZERO);
+              gsl_test_abs(gsl_complex_abs(e) / xnorm, 0.0, tol,
+                           "%s: (H^H x)(%lu)", desc, (unsigned long) i);
+            }
+
+          /* real multiple of e_1: H = I */
+          gsl_vector_complex_set_zero(v);
+          gsl_vector_complex_set(v, 0, gsl_complex_rect(-3.0 * sc, 0.0));
+          tau = gsl_linalg_complex_householder_transform(v);
+          gsl_test(GSL_REAL(tau) != 0.0 || GSL_IMAG(tau) != 0.0, "%s: tau = 0 for real alpha e_1", desc);
+          gsl_test(GSL_REAL(gsl_vector_complex_get(v, 0)) != -3.0 * sc, "%s: alpha unchanged for real alpha e_1", desc);
+
+          gsl_vector_complex_free(x);
+          gsl_vector_complex_free(v);
+          gsl_matrix_complex_free(X);
+          gsl_vector_complex_free(w);
+        }
+    }
+
+  /* left and right against H = I - tau v v^H, v(0) = 1 (the stored v(0) is not referenced) */
+  for (n = 1; n <= 9; n += 4)
+    {
+      const size_t m = n + 2;
+      gsl_vector_complex * v = gsl_vector_complex_alloc(n);
+      gsl_matrix_complex * H = gsl_matrix_complex_alloc(n, n);
+      gsl_matrix_complex * A = gsl_matrix_complex_alloc(n, m);
+      gsl_matrix_complex * B = gsl_matrix_complex_alloc(m, n);
+      gsl_matrix_complex * C = gsl_matrix_complex_alloc(n, m);
+      gsl_matrix_complex * D = gsl_matrix_complex_alloc(m, n);
+      gsl_vector_complex * wm = gsl_vector_complex_alloc(m);
+      const gsl_complex tau = gsl_complex_rect(1.2, -0.4);
+      char desc[64];
+
+      create_random_complex_vector(v, r);
+      create_random_complex_matrix(A, r);
+      create_random_complex_matrix(B, r);
+
+      gsl_matrix_complex_set_identity(H);
+      for (i = 0; i < n; ++i)
+        {
+          for (j = 0; j < n; ++j)
+            {
+              const gsl_complex vi = (i == 0) ? GSL_COMPLEX_ONE : gsl_vector_complex_get(v, i);
+              const gsl_complex vj = (j == 0) ? GSL_COMPLEX_ONE : gsl_vector_complex_get(v, j);
+              gsl_complex h = gsl_matrix_complex_get(H, i, j);
+              h = gsl_complex_sub(h, gsl_complex_mul(tau, gsl_complex_mul(vi, gsl_complex_conjugate(vj))));
+              gsl_matrix_complex_set(H, i, j, h);
+            }
+        }
+
+      gsl_vector_complex_set(v, 0, gsl_complex_rect(1.0e10, 7.0)); /* not referenced */
+
+      sprintf(desc, "complex householder_left n=%lu", (unsigned long) n);
+      gsl_blas_zgemm(CblasNoTrans, CblasNoTrans, GSL_COMPLEX_ONE, H, A, GSL_COMPLEX_ZERO, C);
+      s += gsl_linalg_complex_householder_left(tau, v, A, wm);
+      s += test_matrix_normwise_complex(A, C, 1.0e2 * GSL_DBL_EPSILON, desc, "");
+
+      sprintf(desc, "complex householder_right n=%lu", (unsigned long) n);
+      gsl_blas_zgemm(CblasNoTrans, CblasNoTrans, GSL_COMPLEX_ONE, B, H, GSL_COMPLEX_ZERO, D);
+      s += gsl_linalg_complex_householder_right(tau, v, B, wm);
+      s += test_matrix_normwise_complex(B, D, 1.0e2 * GSL_DBL_EPSILON, desc, "");
+
+      gsl_test(GSL_REAL(gsl_vector_complex_get(v, 0)) != 1.0e10, "%s: v(0) unchanged", desc);
+
+      gsl_vector_complex_free(v);
+      gsl_matrix_complex_free(H);
+      gsl_matrix_complex_free(A);
+      gsl_matrix_complex_free(B);
+      gsl_matrix_complex_free(C);
+      gsl_matrix_complex_free(D);
+      gsl_vector_complex_free(wm);
+    }
+
+  return s;
+}

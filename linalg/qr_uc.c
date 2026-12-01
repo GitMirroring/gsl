@@ -39,6 +39,8 @@
 #include <gsl/gsl_blas.h>
 #include <gsl/gsl_linalg.h>
 
+#include "householder_common.c"
+
 static int qr_ur_blocked (gsl_matrix_complex * S, gsl_matrix_complex * A, gsl_matrix_complex * T);
 static int qr_uz_blocked (gsl_matrix_complex * S, gsl_matrix_complex * A, gsl_matrix_complex * T);
 static gsl_complex qru_householder_transform (gsl_complex * v0, gsl_vector_complex * v);
@@ -100,9 +102,9 @@ gsl_linalg_complex_QR_UR_decomp (gsl_matrix_complex * S, gsl_matrix_complex * A,
     {
       GSL_ERROR ("S and A have different number of columns", GSL_EBADLEN);
     }
-  else if (T->size1 > N || T->size2 != N)
+  else if (T->size1 == 0 || T->size1 > N || T->size2 != N)
     {
-      GSL_ERROR ("T matrix must be nb-by-N with nb <= N", GSL_EBADLEN);
+      GSL_ERROR ("T matrix must be nb-by-N with 1 <= nb <= N", GSL_EBADLEN);
     }
   else if (T->size1 < N)
     {
@@ -261,9 +263,9 @@ gsl_linalg_complex_QR_UZ_decomp (gsl_matrix_complex * S, gsl_matrix_complex * A,
     {
       GSL_ERROR ("S and A must have same number of columns", GSL_EBADLEN);
     }
-  else if (T->size1 > N || T->size2 != N)
+  else if (T->size1 == 0 || T->size1 > N || T->size2 != N)
     {
-      GSL_ERROR ("T matrix must be nb-by-N with nb <= N", GSL_EBADLEN);
+      GSL_ERROR ("T matrix must be nb-by-N with 1 <= nb <= N", GSL_EBADLEN);
     }
   else if (T->size1 < N)
     {
@@ -451,9 +453,9 @@ gsl_linalg_complex_QR_UU_decomp (gsl_matrix_complex * U, gsl_matrix_complex * S,
     {
       GSL_ERROR ("S and U must have same dimensions", GSL_EBADLEN);
     }
-  else if (T->size1 > N || T->size2 != N)
+  else if (T->size1 == 0 || T->size1 > N || T->size2 != N)
     {
-      GSL_ERROR ("T matrix must be nb-by-N with nb <= N", GSL_EBADLEN);
+      GSL_ERROR ("T matrix must be nb-by-N with 1 <= nb <= N", GSL_EBADLEN);
     }
   else if (T->size1 < N)
     {
@@ -724,26 +726,7 @@ Return: tau
 static gsl_complex
 qru_householder_transform (gsl_complex * v0, gsl_vector_complex * v)
 {
-  const gsl_complex alpha = *v0;
-  const double xnorm = gsl_blas_dznrm2 (v);
-  gsl_complex tau;
-  double beta;
-
-  if (xnorm == 0.0 && GSL_IMAG (alpha) == 0.0)
-    {
-      return GSL_COMPLEX_ZERO; /* tau = 0 */
-    }
-
-  beta = - (GSL_REAL (alpha) >= 0.0 ? +1.0 : -1.0) * gsl_hypot (gsl_complex_abs (alpha), xnorm);
-
-  GSL_SET_COMPLEX (&tau, (beta - GSL_REAL (alpha)) / beta, - GSL_IMAG (alpha) / beta);
-
-  /* v~ = x / (alpha - beta) */
-  gsl_blas_zscal (gsl_complex_inverse (gsl_complex_sub_real (alpha, beta)), v);
-
-  GSL_SET_COMPLEX (v0, beta, 0.0);
-
-  return tau;
+  return householder_complex_transform (v0, v);
 }
 
 /*
@@ -760,23 +743,6 @@ Return: tau
 static gsl_complex
 qruu_householder_transform (gsl_complex * v0, gsl_complex * v1)
 {
-  const gsl_complex alpha = *v0;
-  const double xnorm = gsl_complex_abs (*v1);
-  gsl_complex tau;
-  double beta;
-
-  if (xnorm == 0.0 && GSL_IMAG (alpha) == 0.0)
-    {
-      return GSL_COMPLEX_ZERO; /* tau = 0 */
-    }
-
-  beta = - (GSL_REAL (alpha) >= 0.0 ? +1.0 : -1.0) * gsl_hypot (gsl_complex_abs (alpha), xnorm);
-
-  GSL_SET_COMPLEX (&tau, (beta - GSL_REAL (alpha)) / beta, - GSL_IMAG (alpha) / beta);
-
-  *v1 = gsl_complex_div (*v1, gsl_complex_sub_real (alpha, beta));
-
-  GSL_SET_COMPLEX (v0, beta, 0.0);
-
-  return tau;
+  gsl_vector_complex_view v = gsl_vector_complex_view_array ((double *) v1, 1);
+  return householder_complex_transform (v0, &v.vector);
 }

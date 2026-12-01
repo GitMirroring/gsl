@@ -1674,3 +1674,80 @@ test_QR_T(gsl_rng * r)
 
   return s;
 }
+
+/*
+ * a block reflector T with no rows is rejected with GSL_EBADLEN (instead of
+ * looping or dividing by zero), and gsl_linalg_tri_rcond() returns 0 for a
+ * triangular matrix with a zero diagonal element
+ */
+static int
+test_QR_args(gsl_rng * r)
+{
+  int s = 0;
+  const size_t M = 7, N = 4;
+  gsl_matrix * A = gsl_matrix_alloc(M, N);
+  gsl_matrix * S = gsl_matrix_alloc(N, N);
+  gsl_matrix * T0 = gsl_matrix_alloc(0, N);
+  gsl_matrix_complex * Ac = gsl_matrix_complex_alloc(M, N);
+  gsl_matrix_complex * Sc = gsl_matrix_complex_alloc(N, N);
+  gsl_matrix_complex * Tc0 = gsl_matrix_complex_alloc(0, N);
+  gsl_vector * b = gsl_vector_alloc(M);
+  gsl_vector * x = gsl_vector_alloc(M);
+  gsl_vector * w = gsl_vector_alloc(N);
+  gsl_vector * wr = gsl_vector_alloc(3 * N);
+  gsl_error_handler_t * old = gsl_set_error_handler_off();
+  double rcond;
+  size_t i;
+
+  create_random_matrix(A, r);
+  create_random_matrix(S, r);
+  create_random_complex_matrix(Ac, r);
+  create_random_complex_matrix(Sc, r);
+  create_random_vector(b, r);
+
+  gsl_test(gsl_linalg_QR_decomp_r(A, T0) != GSL_EBADLEN, "QR_decomp_r T with 0 rows");
+  gsl_test(gsl_linalg_QR_QTvec_r(A, T0, b, w) != GSL_EBADLEN, "QR_QTvec_r T with 0 rows");
+  gsl_test(gsl_linalg_QR_lssolve_r(A, T0, b, x, w) != GSL_EBADLEN, "QR_lssolve_r T with 0 rows");
+  gsl_test(gsl_linalg_QR_UR_decomp(S, A, T0) != GSL_EBADLEN, "QR_UR_decomp T with 0 rows");
+  gsl_test(gsl_linalg_QR_UU_decomp(S, S, T0) != GSL_EBADLEN, "QR_UU_decomp T with 0 rows");
+  gsl_test(gsl_linalg_complex_QR_decomp_r(Ac, Tc0) != GSL_EBADLEN, "complex QR_decomp_r T with 0 rows");
+  gsl_test(gsl_linalg_complex_QR_UR_decomp(Sc, Ac, Tc0) != GSL_EBADLEN, "complex QR_UR_decomp T with 0 rows");
+
+  {
+    gsl_matrix_view Asq = gsl_matrix_submatrix(A, 0, 0, N, N);
+    gsl_vector_view bN = gsl_vector_subvector(b, 0, N);
+    gsl_vector_view xN = gsl_vector_subvector(x, 0, N);
+    gsl_test(gsl_linalg_QR_solve_r(&Asq.matrix, T0, &bN.vector, &xN.vector) != GSL_EBADLEN, "QR_solve_r T with 0 rows");
+  }
+
+  gsl_set_error_handler(old);
+
+  /* singular triangle: zero on the diagonal, not in the first position */
+  for (i = 0; i < N; ++i)
+    {
+      gsl_matrix_set_zero(S);
+      gsl_matrix_set_identity(S);
+      gsl_matrix_set(S, 0, N - 1, 2.0);
+      gsl_matrix_set(S, i, i, 0.0);
+
+      s += gsl_linalg_tri_rcond(CblasUpper, S, &rcond, wr);
+      gsl_test(rcond != 0.0, "tri_rcond singular upper, zero at %lu: rcond = %g", (unsigned long) i, rcond);
+
+      gsl_matrix_transpose(S);
+      s += gsl_linalg_tri_rcond(CblasLower, S, &rcond, wr);
+      gsl_test(rcond != 0.0, "tri_rcond singular lower, zero at %lu: rcond = %g", (unsigned long) i, rcond);
+    }
+
+  gsl_matrix_free(A);
+  gsl_matrix_free(S);
+  gsl_matrix_free(T0);
+  gsl_matrix_complex_free(Ac);
+  gsl_matrix_complex_free(Sc);
+  gsl_matrix_complex_free(Tc0);
+  gsl_vector_free(b);
+  gsl_vector_free(x);
+  gsl_vector_free(w);
+  gsl_vector_free(wr);
+
+  return s;
+}

@@ -135,7 +135,8 @@ gsl_linalg_complex_tri_rcond(CBLAS_UPLO_t Uplo, const gsl_matrix_complex * A, do
       if (status)
         return status;
 
-      if (Ainvnorm != 0.0)
+      /* rcond = 0 if ||A^{-1}|| overflows */
+      if (Ainvnorm != 0.0 && gsl_finite(Ainvnorm))
         *rcond = (1.0 / Anorm) / Ainvnorm;
 
       return GSL_SUCCESS;
@@ -265,12 +266,19 @@ condest_tri_rcond(CBLAS_UPLO_t Uplo, const gsl_matrix * A, double * rcond, gsl_v
       int status;
       double Anorm = condest_tri_norm1(Uplo, A); /* ||A||_1 */
       double Ainvnorm;                           /* ||A^{-1}||_1 */
+      size_t i;
 
       *rcond = 0.0;
 
       /* don't continue if matrix is singular */
       if (Anorm == 0.0)
         return GSL_SUCCESS;
+
+      for (i = 0; i < N; ++i)
+        {
+          if (gsl_matrix_get(A, i, i) == 0.0)
+            return GSL_SUCCESS;
+        }
 
       /* estimate ||A^{-1}||_1 */
       if (Uplo == CblasUpper)
@@ -281,7 +289,8 @@ condest_tri_rcond(CBLAS_UPLO_t Uplo, const gsl_matrix * A, double * rcond, gsl_v
       if (status)
         return status;
 
-      if (Ainvnorm != 0.0)
+      /* rcond = 0 if ||A^{-1}|| overflows */
+      if (Ainvnorm != 0.0 && gsl_finite(Ainvnorm))
         *rcond = (1.0 / Anorm) / Ainvnorm;
 
       return GSL_SUCCESS;
