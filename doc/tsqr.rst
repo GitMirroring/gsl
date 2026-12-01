@@ -121,6 +121,43 @@ Results
    underdetermined systems, use the regularized solutions of
    :ref:`chap_regls`.
 
+Complex systems
+===============
+
+The functions above have complex counterparts for systems with complex
+:math:`A` and :math:`B`, with the same arguments and behaviour. The factor is
+complex upper triangular, with :math:`Q^H B` in place of :math:`Q^T B`, and
+blocks are folded in with :func:`gsl_linalg_complex_QR_UR_decomp`.
+
+.. type:: gsl_tsqr_complex_workspace
+
+   This workspace holds the accumulated complex factor and the number of rows.
+
+.. function:: gsl_tsqr_complex_workspace * gsl_tsqr_complex_alloc (const size_t N, const size_t k)
+              void gsl_tsqr_complex_free (gsl_tsqr_complex_workspace * w)
+              int gsl_tsqr_complex_reset (gsl_tsqr_complex_workspace * w)
+
+   These functions allocate, free and reset a complex workspace, as
+   :func:`gsl_tsqr_alloc`, :func:`gsl_tsqr_free` and :func:`gsl_tsqr_reset`.
+
+.. function:: int gsl_tsqr_complex_accumulate (gsl_matrix_complex * AB, gsl_tsqr_complex_workspace * w)
+              int gsl_tsqr_complex_merge (gsl_tsqr_complex_workspace * w1, gsl_tsqr_complex_workspace * w2)
+              int gsl_tsqr_complex_set (const gsl_matrix_complex * R, const size_t nrows, gsl_tsqr_complex_workspace * w)
+
+   These functions fold the rows of :data:`AB` into the factor, merge two
+   workspaces, and set the factor, as :func:`gsl_tsqr_accumulate`,
+   :func:`gsl_tsqr_merge` and :func:`gsl_tsqr_set`.
+
+.. function:: const gsl_matrix_complex * gsl_tsqr_complex_matrix_ptr (const gsl_tsqr_complex_workspace * w)
+              size_t gsl_tsqr_complex_nrows (const gsl_tsqr_complex_workspace * w)
+              double gsl_tsqr_complex_rnorm (const size_t i, const gsl_tsqr_complex_workspace * w)
+              int gsl_tsqr_complex_solve (const size_t i, gsl_vector_complex * x, double * rnorm, const gsl_tsqr_complex_workspace * w)
+
+   These functions return the factor, the number of rows and the residual
+   norm, and compute the least squares solution, as
+   :func:`gsl_tsqr_matrix_ptr`, :func:`gsl_tsqr_nrows`,
+   :func:`gsl_tsqr_rnorm` and :func:`gsl_tsqr_solve`.
+
 References
 ==========
 

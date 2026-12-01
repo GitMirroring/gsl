@@ -25,6 +25,8 @@
 #include <gsl/gsl_test.h>
 #include <gsl/gsl_ieee_utils.h>
 #include <gsl/gsl_rng.h>
+#include <gsl/gsl_complex.h>
+#include <gsl/gsl_complex_math.h>
 #include <gsl/gsl_blas.h>
 #include <gsl/gsl_linalg.h>
 #include <gsl/gsl_tsqr.h>
@@ -243,6 +245,8 @@ test_tsqr_singular (gsl_rng * r)
   gsl_vector_free (x);
 }
 
+#include "test_complex.c"
+
 int
 main (void)
 {
@@ -261,10 +265,14 @@ main (void)
 
           test_tsqr (N + k, N, k, r);           /* square factor */
           test_tsqr (3 * (N + k) + 7, N, k, r); /* tall */
+
+          test_tsqr_complex (N + k, N, k, r);
+          test_tsqr_complex (3 * (N + k) + 7, N, k, r);
         }
     }
 
   test_tsqr_singular (r);
+  test_tsqr_complex_singular (r);
 
   gsl_rng_free (r);
 
