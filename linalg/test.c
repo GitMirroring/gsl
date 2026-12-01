@@ -3362,6 +3362,7 @@ main(void)
   gsl_test(test_SV_decomp_wide(r),       "SVD of wide matrices (M < N)");
   gsl_test(test_SV_values(r),            "SVD singular values only");
   gsl_test(test_SV_scaling(r),           "SVD of scaled matrices");
+  gsl_test(test_SVc_values(r),           "Complex SVD singular values only");
   gsl_test(test_bidiag_band(r),          "Reduction to band form (real and complex)");
   gsl_test(test_bidiag_band_decomp(r),   "Bidiagonalization of band matrices (real and complex)");
 

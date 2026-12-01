@@ -455,7 +455,7 @@ regls_prepare (const int full, gsl_regls_workspace * w)
 
         gsl_vector_memcpy (&beta.vector, &ys.vector);
 
-        status = gsl_linalg_SV_values (&Xs.matrix, &B.matrix, &S.vector, &work.vector);
+        status = gsl_linalg_SV_values (&Xs.matrix, &B.matrix, NULL, &S.vector, w->SVwork);
         if (status)
           return status;
       }

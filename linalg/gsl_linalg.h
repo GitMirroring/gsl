@@ -206,7 +206,10 @@ gsl_linalg_SV_lssolve (const double lambda,
 
 int gsl_linalg_SV_leverage(const gsl_matrix *U, gsl_vector *h);
 
-int gsl_linalg_SV_values (gsl_matrix * A, gsl_matrix * B, gsl_vector * S, gsl_vector * work);
+int gsl_linalg_SV_values (gsl_matrix * A, gsl_matrix * B, gsl_matrix * C, gsl_vector * S, gsl_matrix * work);
+
+int gsl_linalg_complex_SV_values (gsl_matrix_complex * A, gsl_matrix_complex * B, gsl_matrix_complex * C,
+                                  gsl_vector * S, gsl_matrix_complex * work);
 
 
 /* LU Decomposition, Gaussian elimination with partial pivoting
@@ -986,6 +989,12 @@ int gsl_linalg_complex_bidiag_band_unpack_B (const gsl_matrix_complex * A, const
 
 int gsl_linalg_complex_bidiag_band_UHmat (const gsl_matrix_complex * A, const gsl_matrix_complex * TU,
                                           gsl_matrix_complex * B, gsl_matrix_complex * work);
+
+int gsl_linalg_bidiag_band_VTmat (const gsl_matrix * A, const gsl_matrix * TV, gsl_matrix * C,
+                                  gsl_matrix * work);
+
+int gsl_linalg_complex_bidiag_band_VHmat (const gsl_matrix_complex * A, const gsl_matrix_complex * TV,
+                                          gsl_matrix_complex * C, gsl_matrix_complex * work);
 
 /* band matrix to bidiagonal form (second stage) */
 

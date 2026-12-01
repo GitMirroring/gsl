@@ -157,11 +157,11 @@ test_bidiag_band_svals_eps(const gsl_matrix * A, const size_t nb, const double e
   gsl_matrix * A1 = gsl_matrix_alloc(M, N);
   gsl_vector * sv0 = gsl_vector_alloc(N);
   gsl_vector * sv1 = gsl_vector_alloc(N);
-  gsl_vector * w = gsl_vector_alloc(N);
+  gsl_matrix * wm = gsl_matrix_alloc(3, 2 * N + GSL_MAX(2 * N, M));
   size_t i, k;
 
   gsl_matrix_memcpy(A1, A);
-  s += gsl_linalg_SV_values(A1, NULL, sv0, w);
+  s += gsl_linalg_SV_values(A1, NULL, NULL, sv0, wm);
 
   gsl_matrix_memcpy(QB, A);
   s += gsl_linalg_bidiag_band_reduce(QB, TU, TV, work);
@@ -175,7 +175,7 @@ test_bidiag_band_svals_eps(const gsl_matrix * A, const size_t nb, const double e
         gsl_matrix_set(S, i, k, gsl_matrix_get(AB, k, nb + i - k));
     }
 
-  s += gsl_linalg_SV_values(S, NULL, sv1, w);
+  s += gsl_linalg_SV_values(S, NULL, NULL, sv1, wm);
 
   for (i = 0; i < N; ++i)
     {
@@ -193,7 +193,7 @@ test_bidiag_band_svals_eps(const gsl_matrix * A, const size_t nb, const double e
   gsl_matrix_free(A1);
   gsl_vector_free(sv0);
   gsl_vector_free(sv1);
-  gsl_vector_free(w);
+  gsl_matrix_free(wm);
 
   return s;
 }
@@ -491,11 +491,11 @@ test_bidiag_two_stage_eps(const gsl_matrix * A, const size_t nb, const double ep
   gsl_vector * e = gsl_vector_alloc(N - 1);
   gsl_vector * sv0 = gsl_vector_alloc(N);
   gsl_vector * sv1 = gsl_vector_alloc(N);
-  gsl_vector * w = gsl_vector_alloc(N);
+  gsl_matrix * wm = gsl_matrix_alloc(3, 2 * N + GSL_MAX(2 * N, M));
   size_t i;
 
   gsl_matrix_memcpy(A1, A);
-  s += gsl_linalg_SV_values(A1, NULL, sv0, w);
+  s += gsl_linalg_SV_values(A1, NULL, NULL, sv0, wm);
 
   gsl_matrix_memcpy(QB, A);
   s += gsl_linalg_bidiag_band_reduce(QB, TU, TV, work);
@@ -509,7 +509,7 @@ test_bidiag_two_stage_eps(const gsl_matrix * A, const size_t nb, const double ep
         gsl_matrix_set(B, i, i + 1, gsl_vector_get(e, i));
     }
 
-  s += gsl_linalg_SV_values(B, NULL, sv1, w);
+  s += gsl_linalg_SV_values(B, NULL, NULL, sv1, wm);
 
   for (i = 0; i < N; ++i)
     {
@@ -530,7 +530,7 @@ test_bidiag_two_stage_eps(const gsl_matrix * A, const size_t nb, const double ep
   gsl_vector_free(e);
   gsl_vector_free(sv0);
   gsl_vector_free(sv1);
-  gsl_vector_free(w);
+  gsl_matrix_free(wm);
 
   return s;
 }

@@ -313,13 +313,13 @@ test_SV_decomp_wide(gsl_rng * r)
 }
 
 /*
- * gsl_linalg_SV_values(): singular values and U^T B against
- * gsl_linalg_SV_decomp(). Rows of U^T B of singular values above
+ * gsl_linalg_SV_values() with a band width nb: singular values, U^T B and
+ * V^T (from C = I) against gsl_linalg_SV_decomp(). Rows of singular values above
  * 'eps' * S_0 are compared up to sign; the rows of the remaining (zero)
  * singular values, whose singular vectors are not unique, by their norm
  */
 static int
-test_SV_values_eps(const gsl_matrix * A, const gsl_matrix * B, const double eps, const char * desc)
+test_SV_values_eps(const gsl_matrix * A, const gsl_matrix * B, const size_t nb, const double eps, const char * desc)
 {
   int s = 0;
   const size_t M = A->size1;
@@ -334,6 +334,8 @@ test_SV_values_eps(const gsl_matrix * A, const gsl_matrix * B, const double eps,
   gsl_vector * S1 = gsl_vector_alloc(N);
   gsl_vector * S2 = gsl_vector_alloc(N);
   gsl_matrix * UTB = gsl_matrix_alloc(N, K);
+  gsl_matrix * VT = gsl_matrix_alloc(N, N);
+  gsl_matrix * wm = gsl_matrix_alloc(nb, 2 * N + GSL_MAX(2 * N, GSL_MAX(M, K)));
   double S0;
   size_t i, j;
 
@@ -344,11 +346,12 @@ test_SV_values_eps(const gsl_matrix * A, const gsl_matrix * B, const double eps,
 
   gsl_matrix_memcpy(A1, A);
   gsl_matrix_memcpy(B1, B);
-  s += gsl_linalg_SV_values(A1, B1, S1, work);
+  gsl_matrix_set_identity(VT);
+  s += gsl_linalg_SV_values(A1, B1, VT, S1, wm);
 
   /* singular values only */
   gsl_matrix_memcpy(A1, A);
-  s += gsl_linalg_SV_values(A1, NULL, S2, work);
+  s += gsl_linalg_SV_values(A1, NULL, NULL, S2, wm);
 
   for (i = 0; i < N; ++i)
     {
@@ -368,6 +371,29 @@ test_SV_values_eps(const gsl_matrix * A, const gsl_matrix * B, const double eps,
           gsl_blas_ddot(&r1.vector, &r0.vector, &dot);
           if (dot < 0.0)
             gsl_vector_scale(&r1.vector, -1.0);
+
+          /* row i of V^T has the sign of row i of U^T B; if U^T B does not
+             determine it (N = 1, where the row may be tiny), V^T itself does */
+          {
+            gsl_vector_view vr = gsl_matrix_row(VT, i);
+            gsl_vector_const_view vc = gsl_matrix_const_column(V, i);
+            double vdot, e = 0.0;
+            size_t l;
+
+            gsl_blas_ddot(&vr.vector, &vc.vector, &vdot);
+            if (vdot < 0.0)
+              {
+                gsl_vector_scale(&vr.vector, -1.0);
+                gsl_test(dot >= 0.0 && fabs(dot) > 1.0e-6, "%s (%lu,%lu) signs of U^T B and V^T row %lu differ",
+                         desc, (unsigned long) M, (unsigned long) N, (unsigned long) i);
+              }
+
+            for (l = 0; l < N; ++l)
+              e = GSL_MAX(e, fabs(gsl_vector_get(&vr.vector, l) - gsl_vector_get(&vc.vector, l)));
+
+            gsl_test(!(e <= 1.0e4 * eps), "%s (%lu,%lu) V^T row %lu, error %g", desc, (unsigned long) M,
+                     (unsigned long) N, (unsigned long) i, e);
+          }
 
           for (j = 0; j < K; ++j)
             {
@@ -419,6 +445,8 @@ test_SV_values_eps(const gsl_matrix * A, const gsl_matrix * B, const double eps,
   gsl_vector_free(S1);
   gsl_vector_free(S2);
   gsl_matrix_free(UTB);
+  gsl_matrix_free(VT);
+  gsl_matrix_free(wm);
 
   return s;
 }
@@ -427,19 +455,21 @@ static int
 test_SV_values(gsl_rng * r)
 {
   int s = 0;
-  size_t M, N, i, j;
+  const size_t nbs[] = { 1, 2, 5 };
+  size_t M, N, i, j, inb = 0;
 
   for (M = 1; M <= 24; ++M)
     {
       for (N = 1; N <= M; ++N)
         {
           const double eps = 1.0e2 * M * GSL_DBL_EPSILON;
+          const size_t nb = nbs[(inb++) % 3];
           gsl_matrix * A = gsl_matrix_alloc(M, N);
           gsl_matrix * B = gsl_matrix_alloc(M, 3);
 
           create_random_matrix(A, r);
           create_random_matrix(B, r);
-          s += test_SV_values_eps(A, B, eps, "SV_values random");
+          s += test_SV_values_eps(A, B, nb, eps, "SV_values random");
 
           /* upper triangular, with zeros on the diagonal */
           for (i = 0; i < M; ++i)
@@ -451,7 +481,7 @@ test_SV_values(gsl_rng * r)
                 }
             }
 
-          s += test_SV_values_eps(A, B, eps, "SV_values triangular zero diagonal");
+          s += test_SV_values_eps(A, B, nb, eps, "SV_values triangular zero diagonal");
 
           /* rank deficient: last column = sum of the first two */
           if (N > 2)
@@ -461,16 +491,45 @@ test_SV_values(gsl_rng * r)
               for (i = 0; i < M; ++i)
                 gsl_matrix_set(A, i, N - 1, gsl_matrix_get(A, i, 0) + gsl_matrix_get(A, i, 1));
 
-              s += test_SV_values_eps(A, B, eps, "SV_values rank deficient");
+              s += test_SV_values_eps(A, B, nb, eps, "SV_values rank deficient");
             }
 
           gsl_matrix_set_zero(A);
-          s += test_SV_values_eps(A, B, eps, "SV_values zero matrix");
+          s += test_SV_values_eps(A, B, nb, eps, "SV_values zero matrix");
 
           gsl_matrix_free(A);
           gsl_matrix_free(B);
         }
     }
+
+  /* matrices large enough for the two-stage bidiagonalization */
+  {
+    const size_t Ms[] = { 510, 547, 520 };
+    const size_t Ns[] = { 510, 503, 520 };
+    const size_t nbl[] = { 32, 3, 7 };
+    size_t k;
+
+    for (k = 0; k < 3; ++k)
+      {
+        gsl_matrix * A = gsl_matrix_alloc(Ms[k], Ns[k]);
+        gsl_matrix * B = gsl_matrix_alloc(Ms[k], 2);
+
+        create_random_matrix(A, r);
+        create_random_matrix(B, r);
+
+        /* the last one rank deficient */
+        if (k == 2)
+          {
+            for (i = 0; i < Ms[k]; ++i)
+              gsl_matrix_set(A, i, Ns[k] - 1, gsl_matrix_get(A, i, 0) + gsl_matrix_get(A, i, 1));
+          }
+
+        s += test_SV_values_eps(A, B, nbl[k], 1.0e2 * Ms[k] * GSL_DBL_EPSILON, "SV_values two-stage");
+
+        gsl_matrix_free(A);
+        gsl_matrix_free(B);
+      }
+  }
 
   return s;
 }
@@ -494,6 +553,7 @@ test_SV_scaling(gsl_rng * r)
   gsl_vector * S0 = gsl_vector_alloc(N);
   gsl_vector * S = gsl_vector_alloc(N);
   gsl_vector * work = gsl_vector_alloc(N);
+  gsl_matrix * wm = gsl_matrix_alloc(2, 2 * N + GSL_MAX(2 * N, M));
   size_t i, k;
   int method;
 
@@ -517,7 +577,7 @@ test_SV_scaling(gsl_rng * r)
           else if (method == 1)
             status = gsl_linalg_SV_decomp_mod(A, X, V, S, work);
           else
-            status = gsl_linalg_SV_values(A, NULL, S, work);
+            status = gsl_linalg_SV_values(A, NULL, NULL, S, wm);
 
           gsl_test(status, "%s scale %g status", names[method], scales[k]);
           s += status;
@@ -537,6 +597,143 @@ test_SV_scaling(gsl_rng * r)
   gsl_vector_free(S0);
   gsl_vector_free(S);
   gsl_vector_free(work);
+  gsl_matrix_free(wm);
+
+  return s;
+}
+
+/*
+ * gsl_linalg_complex_SV_values() with a band width nb: with B = A and C = I
+ * on input, B = U^H A = S V^H and C = V^H on output. V^H is unitary, the
+ * first N rows of B are S V^H and the others are zero; and the singular
+ * values are those of the real matrix [ Re A, -Im A ; Im A, Re A ], each
+ * of them twice
+ */
+static int
+test_SVc_values_eps(const gsl_matrix_complex * A, const size_t nb, const double eps)
+{
+  int s = 0;
+  const size_t M = A->size1;
+  const size_t N = A->size2;
+  gsl_matrix_complex * A1 = gsl_matrix_complex_alloc(M, N);
+  gsl_matrix_complex * B = gsl_matrix_complex_alloc(M, N);
+  gsl_matrix_complex * VH = gsl_matrix_complex_alloc(N, N);
+  gsl_matrix_complex * I = gsl_matrix_complex_alloc(N, N);
+  gsl_matrix_complex * VV = gsl_matrix_complex_alloc(N, N);
+  gsl_matrix_complex * SVH = gsl_matrix_complex_calloc(M, N);
+  gsl_matrix_complex * wm = gsl_matrix_complex_alloc(nb, 2 * N + GSL_MAX(2 * N, M));
+  gsl_vector * S = gsl_vector_alloc(N);
+  gsl_vector * S2 = gsl_vector_alloc(N);
+  gsl_matrix * R = gsl_matrix_alloc(2 * M, 2 * N);
+  gsl_matrix * RV = gsl_matrix_alloc(2 * N, 2 * N);
+  gsl_vector * RS = gsl_vector_alloc(2 * N);
+  gsl_vector * rwork = gsl_vector_alloc(2 * N);
+  char desc[128];
+  double S0;
+  size_t i, j;
+
+  sprintf(desc, "complex SV_values (%lu,%lu) nb=%lu", (unsigned long) M, (unsigned long) N, (unsigned long) nb);
+
+  for (i = 0; i < M; ++i)
+    {
+      for (j = 0; j < N; ++j)
+        {
+          const gsl_complex z = gsl_matrix_complex_get(A, i, j);
+
+          gsl_matrix_set(R, i, j, GSL_REAL(z));
+          gsl_matrix_set(R, i, N + j, -GSL_IMAG(z));
+          gsl_matrix_set(R, M + i, j, GSL_IMAG(z));
+          gsl_matrix_set(R, M + i, N + j, GSL_REAL(z));
+        }
+    }
+
+  s += gsl_linalg_SV_decomp(R, RV, RS, rwork);
+  S0 = gsl_vector_get(RS, 0);
+
+  gsl_matrix_complex_memcpy(A1, A);
+  gsl_matrix_complex_memcpy(B, A);
+  gsl_matrix_complex_set_identity(VH);
+  gsl_matrix_complex_set_identity(I);
+  s += gsl_linalg_complex_SV_values(A1, B, VH, S, wm);
+
+  gsl_matrix_complex_memcpy(A1, A);
+  s += gsl_linalg_complex_SV_values(A1, NULL, NULL, S2, wm);
+
+  for (i = 0; i < N; ++i)
+    {
+      gsl_test_abs(gsl_vector_get(S, i), gsl_vector_get(RS, 2 * i), eps * GSL_MAX(S0, 1.0), "%s S[%lu]", desc, (unsigned long) i);
+      gsl_test_abs(gsl_vector_get(S, i), gsl_vector_get(RS, 2 * i + 1), eps * GSL_MAX(S0, 1.0), "%s S[%lu] (pair)", desc, (unsigned long) i);
+      gsl_test_abs(gsl_vector_get(S2, i), gsl_vector_get(S, i), eps * GSL_MAX(S0, 1.0), "%s S[%lu] no B, C", desc, (unsigned long) i);
+    }
+
+  gsl_blas_zgemm(CblasNoTrans, CblasConjTrans, GSL_COMPLEX_ONE, VH, VH, GSL_COMPLEX_ZERO, VV);
+  s += test_matrix_normwise_complex(VV, I, 1.0e2 * eps, desc, " V^H V");
+
+  for (i = 0; i < N; ++i)
+    {
+      for (j = 0; j < N; ++j)
+        gsl_matrix_complex_set(SVH, i, j, gsl_complex_mul_real(gsl_matrix_complex_get(VH, i, j), gsl_vector_get(S, i)));
+    }
+
+  if (S0 > 0.0)
+    s += test_matrix_normwise_complex(B, SVH, 1.0e2 * eps, desc, " U^H A = S V^H");
+
+  gsl_matrix_complex_free(A1);
+  gsl_matrix_complex_free(B);
+  gsl_matrix_complex_free(VH);
+  gsl_matrix_complex_free(I);
+  gsl_matrix_complex_free(VV);
+  gsl_matrix_complex_free(SVH);
+  gsl_matrix_complex_free(wm);
+  gsl_vector_free(S);
+  gsl_vector_free(S2);
+  gsl_matrix_free(R);
+  gsl_matrix_free(RV);
+  gsl_vector_free(RS);
+  gsl_vector_free(rwork);
+
+  return s;
+}
+
+static int
+test_SVc_values(gsl_rng * r)
+{
+  int s = 0;
+  const size_t nbs[] = { 1, 2, 5 };
+  size_t M, N, i, inb = 0;
+
+  for (M = 1; M <= 16; ++M)
+    {
+      for (N = 1; N <= M; ++N)
+        {
+          const double eps = 1.0e3 * M * GSL_DBL_EPSILON;
+          const size_t nb = nbs[(inb++) % 3];
+          gsl_matrix_complex * A = gsl_matrix_complex_alloc(M, N);
+
+          create_random_complex_matrix(A, r);
+          s += test_SVc_values_eps(A, nb, eps);
+
+          /* rank deficient: last column = sum of the first two */
+          if (N > 2)
+            {
+              for (i = 0; i < M; ++i)
+                gsl_matrix_complex_set(A, i, N - 1, gsl_complex_add(gsl_matrix_complex_get(A, i, 0),
+                                                                    gsl_matrix_complex_get(A, i, 1)));
+
+              s += test_SVc_values_eps(A, nb, eps);
+            }
+
+          /* large and small elements */
+          create_random_complex_matrix(A, r);
+          gsl_matrix_complex_scale(A, gsl_complex_rect(1.0e120, 0.0));
+          s += test_SVc_values_eps(A, nb, eps);
+
+          gsl_matrix_complex_set_zero(A);
+          s += test_SVc_values_eps(A, nb, eps);
+
+          gsl_matrix_complex_free(A);
+        }
+    }
 
   return s;
 }

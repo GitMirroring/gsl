@@ -109,6 +109,7 @@ gsl_regls_alloc (const size_t N)
   w->beta = gsl_vector_alloc (N);
   w->W = gsl_matrix_alloc (N + 1, N + 1);
   w->T = gsl_matrix_alloc (GSL_MIN (REGLS_NB, N + 1), N + 1);
+  w->SVwork = gsl_matrix_alloc (REGLS_NB, 4 * N);
   w->AB = gsl_matrix_alloc (REGLS_BLOCK_ROWS, N + 1);
   w->work = gsl_vector_alloc (N);
   w->work2 = gsl_vector_alloc (N);
@@ -116,7 +117,7 @@ gsl_regls_alloc (const size_t N)
 
   if (w->R == NULL || w->z == NULL || w->Ldiag == NULL || w->x0 == NULL || w->zeff == NULL ||
       w->hz == NULL || w->S == NULL || w->beta == NULL || w->W == NULL || w->T == NULL ||
-      w->AB == NULL || w->work == NULL || w->work2 == NULL || w->work3 == NULL)
+      w->AB == NULL || w->SVwork == NULL || w->work == NULL || w->work2 == NULL || w->work3 == NULL)
     {
       gsl_regls_free (w);
       GSL_ERROR_NULL ("failed to allocate workspace", GSL_ENOMEM);
@@ -155,6 +156,7 @@ gsl_regls_free (gsl_regls_workspace * w)
   if (w->beta) gsl_vector_free (w->beta);
   if (w->W) gsl_matrix_free (w->W);
   if (w->T) gsl_matrix_free (w->T);
+  if (w->SVwork) gsl_matrix_free (w->SVwork);
   if (w->AB) gsl_matrix_free (w->AB);
   if (w->work) gsl_vector_free (w->work);
   if (w->work2) gsl_vector_free (w->work2);

@@ -1496,26 +1496,45 @@ solution of an underdetermined system.
 
 .. index:: singular values
 
-.. function:: int gsl_linalg_SV_values (gsl_matrix * A, gsl_matrix * B, gsl_vector * S, gsl_vector * work)
+.. function:: int gsl_linalg_SV_values (gsl_matrix * A, gsl_matrix * B, gsl_matrix * C, gsl_vector * S, gsl_matrix * work)
+              int gsl_linalg_complex_SV_values (gsl_matrix_complex * A, gsl_matrix_complex * B, gsl_matrix_complex * C, gsl_vector * S, gsl_matrix_complex * work)
 
-   This function computes the singular values of the :math:`M`-by-:math:`N`
+   These functions compute the singular values of the :math:`M`-by-:math:`N`
    matrix :data:`A`, :math:`M \ge N`, without the singular vectors. They are
-   stored in decreasing order in :data:`S`, and :data:`A` is destroyed. The
-   vector :data:`work` of length :data:`N` is additional working space.
+   stored in decreasing order in :data:`S`, and :data:`A` is destroyed.
 
-   If :data:`B` is not :code:`NULL`, it is an :math:`M`-by-:math:`K` matrix
-   of right hand sides, and its first :math:`N` rows are replaced by
-   :math:`U^T B`, where :math:`A = U S V^T`; the norm of rows :math:`N` to
-   :math:`M-1` of column :math:`j` is the residual norm of the least squares
-   problem :math:`\min_x \| A x - B_j \|`. The singular values and
-   :math:`U^T B` are what is needed, for example, for the filter factors,
-   residual norms and solution norms of regularized least squares problems.
+   If :data:`B` is not :code:`NULL`, it is an :math:`M`-by-:math:`K` matrix,
+   and its first :math:`N` rows are replaced by :math:`U^T B`
+   (:math:`U^{\dagger} B`), where :math:`A = U S V^T`; the norm of rows
+   :math:`N` to :math:`M-1` of column :math:`j` is the residual norm of the
+   least squares problem :math:`\min_x \| A x - B_j \|`. If :data:`C` is
+   not :code:`NULL`, it is an :math:`N`-by-:math:`K` matrix which is
+   replaced by :math:`V^T C` (:math:`V^{\dagger} C`). The singular values
+   with :math:`U^T B` are what is needed, for example, for the filter
+   factors, residual norms and solution norms of regularized least squares
+   problems, and :math:`V^T C` with the identity matrix :data:`C` gives
+   :math:`V^T` itself. The rows of both are determined up to the sign
+   (phase factor) of each pair of singular vectors.
 
-   The matrix is reduced to bidiagonal form, and the rotations of the
-   iteration on the bidiagonal matrix are applied to the rows of :data:`B`
+   For larger matrices (:math:`N \ge 500` in the real case, and always in
+   the complex case) the matrix is reduced to bidiagonal form in two
+   stages, :func:`gsl_linalg_bidiag_band_reduce` and
+   :func:`gsl_linalg_bidiag_band_decomp`, of which the first uses Level 3
+   BLAS. The transformations of both stages and the rotations of the
+   iteration on the bidiagonal matrix are applied to :data:`B` and :data:`C`
    instead of being accumulated in :math:`U` and :math:`V`. This is much
-   faster than :func:`gsl_linalg_SV_decomp` for larger matrices, which
-   spends most of its time on the singular vectors.
+   faster than :func:`gsl_linalg_SV_decomp`, which spends most of its time
+   on the singular vectors.
+
+   The workspace :data:`work` is :math:`nb`-by-:math:`L` with
+   :math:`L \ge 2N + \max(2N, M, K_B, K_C)`, where :math:`K_B` and
+   :math:`K_C` are the numbers of columns of :data:`B` and :data:`C`. Its
+   number of rows :math:`nb \ge 1` is the band width of the two-stage
+   reduction; values of 16 to 32 are suitable.
+
+   For a matrix with :math:`M < N`, pass its transpose (conjugate
+   transpose): the singular values are the same, and the roles of
+   :math:`U` and :math:`V`, and of :data:`B` and :data:`C`, are exchanged.
 
 .. function:: int gsl_linalg_SV_solve (const gsl_matrix * U, const gsl_matrix * V, const gsl_vector * S, const gsl_vector * b, gsl_vector * x)
 
@@ -2196,6 +2215,15 @@ decompositions on alternating panels of :math:`nb` columns and rows.
    decomposition computed by :func:`gsl_linalg_bidiag_band_reduce` to the
    :math:`M`-by-:math:`K` matrix :data:`B`, storing the result in
    :data:`B`. Additional workspace of size :math:`nb`-by-:math:`K` is
+   required in :data:`work`.
+
+.. function:: int gsl_linalg_bidiag_band_VTmat (const gsl_matrix * A, const gsl_matrix * TV, gsl_matrix * C, gsl_matrix * work)
+              int gsl_linalg_complex_bidiag_band_VHmat (const gsl_matrix_complex * A, const gsl_matrix_complex * TV, gsl_matrix_complex * C, gsl_matrix_complex * work)
+
+   These functions apply :math:`V^T` (:math:`V^{\dagger}`) of a
+   decomposition computed by :func:`gsl_linalg_bidiag_band_reduce` to the
+   :math:`N`-by-:math:`K` matrix :data:`C`, storing the result in
+   :data:`C`. Additional workspace of size :math:`nb`-by-:math:`K` is
    required in :data:`work`.
 
 .. index:: bidiagonalization, band matrices

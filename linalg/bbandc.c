@@ -270,6 +270,70 @@ gsl_linalg_complex_bidiag_band_UHmat (const gsl_matrix_complex * A, const gsl_ma
 }
 
 /*
+gsl_linalg_complex_bidiag_band_VHmat()
+  Apply V^H of a decomposition computed by gsl_linalg_complex_bidiag_band_reduce()
+to the N-by-K matrix C
+
+Inputs: A    - matrix from gsl_linalg_complex_bidiag_band_reduce(), M-by-N
+        TV   - block reflector factors of V, nb-by-N
+        C    - N-by-K matrix replaced by V^H C on output
+        work - workspace, nb-by-K
+
+Return: success/error
+
+Notes:
+1) V^H = ... P_2 P_1 is applied one panel at a time with Level 3 BLAS
+*/
+
+int
+gsl_linalg_complex_bidiag_band_VHmat (const gsl_matrix_complex * A, const gsl_matrix_complex * TV,
+                                      gsl_matrix_complex * C, gsl_matrix_complex * work)
+{
+  const size_t N = A->size2;
+  const size_t K = C->size2;
+  int status = bband_check(A, TV, TV);
+
+  if (status)
+    {
+      return status;
+    }
+  else if (C->size1 != N)
+    {
+      GSL_ERROR ("C matrix must have N rows", GSL_EBADLEN);
+    }
+  else if (work->size1 != TV->size1 || work->size2 != K)
+    {
+      GSL_ERROR ("workspace must be nb-by-K", GSL_EBADLEN);
+    }
+  else
+    {
+      const size_t nb = TV->size1;
+      size_t j;
+
+      for (j = 0; j < N; j += nb)
+        {
+          const size_t b = GSL_MIN (nb, N - j);
+          const size_t nc = N - j - b;
+
+          if (nc > 0)
+            {
+              const size_t bl = GSL_MIN (b, nc);
+              gsl_matrix_complex_const_view Lj = gsl_matrix_complex_const_submatrix(A, j, j + b, bl, nc);
+              gsl_matrix_complex_const_view TVj = gsl_matrix_complex_const_submatrix(TV, 0, j, bl, bl);
+              gsl_matrix_complex_view Cj = gsl_matrix_complex_submatrix(C, j + b, 0, nc, K);
+              gsl_matrix_complex_view W = gsl_matrix_complex_submatrix(work, 0, 0, bl, K);
+
+              status = gsl_linalg_complex_LQ_Qmat_r(&Lj.matrix, &TVj.matrix, &Cj.matrix, &W.matrix);
+              if (status)
+                return status;
+            }
+        }
+
+      return GSL_SUCCESS;
+    }
+}
+
+/*
 gsl_linalg_complex_bidiag_band_decomp()
   Reduce a band matrix to real upper bidiagonal form, A = Q B P^H
 
