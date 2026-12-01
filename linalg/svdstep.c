@@ -17,6 +17,11 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA.
  */
 
+/*
+ * Private routines shared by svd.c and svdc.c (included by both): the
+ * implicit QR iteration on a real bidiagonal matrix
+ */
+
 static void
 chop_small_elements (gsl_vector * d, gsl_vector * f)
 {
@@ -721,4 +726,248 @@ qrstep (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matr
   gsl_vector_set (d, n - 1, ap);
 }
 
+/*
+svd_bidiag_iterate()
+  Implicit QR iteration on an upper bidiagonal matrix B = (S, f)
 
+Inputs: S - diagonal of B, length N >= 2; on output, the singular values
+            (not sorted, and of either sign)
+        f - superdiagonal of B, length N-1; destroyed
+        U - matrix with N columns, updated by the left rotations
+            (U <= U G), or NULL
+        V - matrix with N columns, updated by the right rotations, or NULL
+        C - matrix with N rows, updated by the left rotations
+            (C <= G^T C), or NULL
+        D - matrix with N rows, updated by the right rotations
+            (D <= G^T D for V <= V G), or NULL
+        es - 1, or 2 if U and V are complex matrices passed as real
+             matrices with 2*N columns (see svdstep.c)
+
+Return: success/error
+*/
+
+static int
+svd_bidiag_iterate (gsl_vector * S, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matrix * C,
+                    gsl_matrix * D, const size_t es)
+{
+  const size_t N = S->size;
+  size_t a, b, i, iter;
+
+  /* apply reduction steps to B=(S,Sd) */
+
+  chop_small_elements (S, f);
+
+  /* Progressively reduce the matrix until it is diagonal */
+
+  b = N - 1;
+  iter = 0;
+
+  while (b > 0)
+    {
+      double fbm1 = gsl_vector_get (f, b - 1);
+
+      if (fbm1 == 0.0 || gsl_isnan (fbm1))
+        {
+          b--;
+          continue;
+        }
+
+      /* Find the largest unreduced block (a,b) starting from b
+         and working backwards */
+
+      a = b - 1;
+
+      while (a > 0)
+        {
+          double fam1 = gsl_vector_get (f, a - 1);
+
+          if (fam1 == 0.0 || gsl_isnan (fam1))
+            {
+              break;
+            }
+
+          a--;
+        }
+
+      iter++;
+
+      if (iter > 100 * N) 
+        {
+          GSL_ERROR("SVD decomposition failed to converge", GSL_EMAXITER);
+        }
+
+      {
+        const size_t n_block = b - a + 1;
+        gsl_vector_view S_block = gsl_vector_subvector (S, a, n_block);
+        gsl_vector_view f_block = gsl_vector_subvector (f, a, n_block - 1);
+
+        gsl_matrix_view U_block, V_block, C_block, D_block;
+        gsl_matrix * Ub = NULL, * Vb = NULL, * Cb = NULL, * Db = NULL;
+
+        int rescale = 0;
+        double scale = 1; 
+        double norm = 0;
+
+        /* Find the maximum absolute values of the diagonal and subdiagonal */
+
+        for (i = 0; i < n_block; i++) 
+          {
+            double s_i = gsl_vector_get (&S_block.vector, i);
+            double a = fabs(s_i);
+            if (a > norm) norm = a;
+          }
+
+        for (i = 0; i < n_block - 1; i++) 
+          {
+            double f_i = gsl_vector_get (&f_block.vector, i);
+            double a = fabs(f_i);
+            if (a > norm) norm = a;
+          }
+
+        /*
+         * Temporarily scale the submatrix if necessary. The shift of the
+         * QR step (trailing_eigenvalue()) is computed from products of
+         * four elements, which overflow for elements above
+         * DBL_MAX^(1/4) ~ 1e77 and lose their accuracy to underflow for
+         * small elements, so the block is scaled to a norm of order 1,
+         * by a power of 2 (no rounding errors)
+         */
+
+        if ((norm > GSL_ROOT4_DBL_MAX / 16.0 ||
+             norm < GSL_ROOT4_DBL_MIN / GSL_DBL_EPSILON) && norm > 0 && gsl_finite (norm))
+          {
+            int e;
+
+            frexp (norm, &e);
+
+            /* 1 / scale must not overflow for subnormal elements */
+            if (e < -1000)
+              e = -1000;
+
+            scale = ldexp (1.0, e);
+            rescale = 1;
+          }
+
+        if (rescale) 
+          {
+            gsl_blas_dscal(1.0 / scale, &S_block.vector);
+            gsl_blas_dscal(1.0 / scale, &f_block.vector);
+          }
+
+        /* Perform the implicit QR step */
+
+        if (U != NULL)
+          {
+            U_block = gsl_matrix_submatrix (U, 0, es * a, U->size1, es * n_block);
+            Ub = &U_block.matrix;
+          }
+
+        if (V != NULL)
+          {
+            V_block = gsl_matrix_submatrix (V, 0, es * a, V->size1, es * n_block);
+            Vb = &V_block.matrix;
+          }
+
+        if (C != NULL)
+          {
+            C_block = gsl_matrix_submatrix (C, a, 0, n_block, C->size2);
+            Cb = &C_block.matrix;
+          }
+
+        if (D != NULL)
+          {
+            D_block = gsl_matrix_submatrix (D, a, 0, n_block, D->size2);
+            Db = &D_block.matrix;
+          }
+
+        qrstep (&S_block.vector, &f_block.vector, Ub, Vb, Cb, Db, es);
+        /* remove any small off-diagonal elements */
+
+        chop_small_elements (&S_block.vector, &f_block.vector);
+
+        /* Undo the scaling if needed */
+
+        if (rescale)
+          {
+            gsl_blas_dscal(scale, &S_block.vector);
+            gsl_blas_dscal(scale, &f_block.vector);
+          }
+      }
+
+    }
+
+  return GSL_SUCCESS;
+}
+
+/*
+svd_values_finish()
+  Singular values of a real upper bidiagonal matrix B2 = (S, f), and the
+products with matrices of its singular vectors: B2 = U2 S V2^T
+
+Inputs: S - diagonal of B2, length N >= 2; on output, the singular values
+            in decreasing order
+        f - superdiagonal of B2, length N-1; destroyed
+        C - matrix with N rows replaced by U2^T C, or NULL
+        D - matrix with N rows replaced by V2^T D, or NULL
+
+Return: success/error
+*/
+
+static int
+svd_values_finish (gsl_vector * S, gsl_vector * f, gsl_matrix * C, gsl_matrix * D)
+{
+  const size_t N = S->size;
+  int status = svd_bidiag_iterate (S, f, NULL, NULL, C, D, 1);
+  size_t i, j;
+
+  if (status)
+    return status;
+
+  /* singular values are made positive by reflections of the columns of V2 */
+  for (j = 0; j < N; j++)
+    {
+      const double Sj = gsl_vector_get (S, j);
+
+      if (Sj < 0.0)
+        {
+          gsl_vector_set (S, j, -Sj);
+
+          if (D != NULL)
+            {
+              gsl_vector_view row = gsl_matrix_row (D, j);
+              gsl_vector_scale (&row.vector, -1.0);
+            }
+        }
+    }
+
+  /* sort into decreasing order */
+  for (i = 0; i < N; i++)
+    {
+      double S_max = gsl_vector_get (S, i);
+      size_t i_max = i;
+
+      for (j = i + 1; j < N; j++)
+        {
+          const double Sj = gsl_vector_get (S, j);
+
+          if (Sj > S_max)
+            {
+              S_max = Sj;
+              i_max = j;
+            }
+        }
+
+      if (i_max != i)
+        {
+          gsl_vector_swap_elements (S, i, i_max);
+
+          if (C != NULL)
+            gsl_matrix_swap_rows (C, i, i_max);
+
+          if (D != NULL)
+            gsl_matrix_swap_rows (D, i, i_max);
+        }
+    }
+
+  return GSL_SUCCESS;
+}
