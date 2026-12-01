@@ -1581,7 +1581,7 @@ solution of an underdetermined system.
    contain NaNs (no error is returned). If the QR iteration does not converge, they return
    :macro:`GSL_EMAXITER`, and the contents of the outputs are then undefined.
 
-.. function:: int gsl_linalg_SV_decomp2 (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_matrix * work)
+.. function:: int gsl_linalg_SV_decomp2 (gsl_matrix * A, gsl_matrix * X, gsl_matrix * V, gsl_vector * S, gsl_matrix * work)
 
    This function computes the same decomposition as
    :func:`gsl_linalg_SV_decomp`, with a workspace matrix :data:`work` of
@@ -1591,13 +1591,20 @@ solution of an underdetermined system.
    applied together with Level 3 BLAS when the matrices :math:`U` and
    :math:`V` are formed; 32 is a suitable value.
 
-   :func:`gsl_linalg_SV_decomp` calls this function with a workspace which
-   it allocates (for :math:`N \ge 48`; smaller matrices need none), so the
-   two give the same results. Use this function to avoid the allocation,
-   for example when many matrices of the same size are decomposed, or to
-   choose :math:`nb`.
+   The matrix :data:`X` is an optional :math:`K`-by-:math:`K` workspace,
+   :math:`K = \min(M,N)`, or :code:`NULL`. With :data:`X`, the SVD of a
+   tall matrix (:math:`M \ge 1.3 N`, :math:`N \ge 48`) is computed from a
+   QR decomposition :math:`A = Q R`: the SVD :math:`R = U_R S V^T` is
+   computed in :data:`X`, and :math:`U = Q U_R`. This is much faster for
+   tall matrices (about 4 times for :math:`M = 20 N`). Wide matrices are
+   handled through their transpose, which is then tall.
 
-.. function:: int gsl_linalg_complex_SV_decomp (gsl_matrix_complex * A, gsl_matrix_complex * V, gsl_vector * S, gsl_matrix_complex * work)
+   :func:`gsl_linalg_SV_decomp` uses the same methods, with a workspace which
+   it allocates (for :math:`N \ge 48`; smaller matrices need none). Use this
+   function to avoid the allocation, for example when many matrices of the
+   same size are decomposed, or to choose :math:`nb`.
+
+.. function:: int gsl_linalg_complex_SV_decomp (gsl_matrix_complex * A, gsl_matrix_complex * X, gsl_matrix_complex * V, gsl_vector * S, gsl_matrix_complex * work)
 
    This function factorizes the complex :math:`M`-by-:math:`N` matrix
    :data:`A` into the singular value decomposition
@@ -1612,7 +1619,10 @@ solution of an underdetermined system.
    :math:`nb`-by-:math:`L`, :math:`L \ge 2 \max(M,N) + 4 \min(M,N)`, as
    for :func:`gsl_linalg_SV_decomp2`: :math:`nb \ge 1` is the number of
    Householder transformations which are applied together, and 32 is a
-   suitable value.
+   suitable value. The optional :math:`K`-by-:math:`K` complex matrix
+   :data:`X`, :math:`K = \min(M,N)`, or :code:`NULL`, allows a QR
+   decomposition to be computed first for tall (or wide) matrices, as for
+   :func:`gsl_linalg_SV_decomp2`.
 
    The matrix is reduced to real bidiagonal form by unitary
    transformations, so that the iteration on the bidiagonal matrix is the
@@ -1621,9 +1631,13 @@ solution of an underdetermined system.
 .. function:: int gsl_linalg_SV_decomp_mod (gsl_matrix * A, gsl_matrix * X, gsl_matrix * V, gsl_vector * S, gsl_vector * work)
 
    This function computes the SVD using the modified Golub-Reinsch
-   algorithm, which is faster for :math:`M \gg N`.
+   algorithm, which is faster for :math:`M \gg N`: a QR decomposition
+   :math:`A = Q R` is computed first, and :math:`U = Q U_R` from the SVD
+   :math:`R = U_R S V^T`, all with Level 3 BLAS for :math:`N \ge 48`.
    It requires the vector :data:`work` of length :data:`N` and the
    :math:`N`-by-:math:`N` matrix :data:`X` as additional working space.
+   :func:`gsl_linalg_SV_decomp` uses the same method for :math:`M \ge 1.3 N`
+   (and :math:`N \ge 48`), with an internally allocated matrix :data:`X`.
 
 .. index:: Jacobi orthogonalization
 
@@ -1657,15 +1671,22 @@ solution of an underdetermined system.
    :math:`V^T` itself. The rows of both are determined up to the sign
    (phase factor) of each pair of singular vectors.
 
-   For larger matrices (:math:`N \ge 500` in the real case and
-   :math:`N \ge 640` in the complex case) the matrix is reduced to
-   bidiagonal form in two stages, :func:`gsl_linalg_bidiag_band_reduce` and
+   For a tall matrix (:math:`M \ge 1.3 N`), a QR decomposition :math:`A = Q R`
+   is computed first, :data:`B` is replaced by :math:`Q^T B`, and the
+   singular values of :math:`R` are computed. Larger matrices
+   (:math:`N \ge 800` in the real case and :math:`N \ge 1400` in the complex
+   case, with :data:`B` and :data:`C` of at most :math:`N/10` columns in all)
+   are reduced to bidiagonal form in two stages,
+   :func:`gsl_linalg_bidiag_band_reduce` and
    :func:`gsl_linalg_bidiag_band_decomp`, of which the first uses Level 3
-   BLAS. The transformations of both stages and the rotations of the
+   BLAS; smaller matrices in one stage, with Level 3 BLAS for the
+   transformations of :data:`B` and :data:`C`. The rotations of the
    iteration on the bidiagonal matrix are applied to :data:`B` and :data:`C`
-   instead of being accumulated in :math:`U` and :math:`V`. This is much
-   faster than :func:`gsl_linalg_SV_decomp`, which spends most of its time
-   on the singular vectors.
+   instead of being accumulated in :math:`U` and :math:`V`. Without
+   :data:`B` and :data:`C`, or with few columns, this is much faster than
+   :func:`gsl_linalg_SV_decomp`, which spends most of its time on the
+   singular vectors; with square :data:`B` and :data:`C` it takes about as
+   long. (The size thresholds were tuned on one machine.)
 
    The workspace :data:`work` is :math:`nb`-by-:math:`L` with
    :math:`L \ge M + 4N + 2 + \max(K_B, K_C)`, where :math:`K_B` and

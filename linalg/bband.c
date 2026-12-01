@@ -580,12 +580,11 @@ bband_rot (const double c, const double s, double * x, double * y)
 static void
 bband_rot_rows (gsl_matrix * B, const size_t p, const size_t q, const double c, const double s)
 {
-  if (B != NULL)
+  if (B != NULL && B->size2 > 0)
     {
-      const size_t K = B->size2;
-      size_t j;
+      gsl_vector_view Bp = gsl_matrix_row(B, p);
+      gsl_vector_view Bq = gsl_matrix_row(B, q);
 
-      for (j = 0; j < K; ++j)
-        bband_rot(c, s, gsl_matrix_ptr(B, p, j), gsl_matrix_ptr(B, q, j));
+      gsl_blas_drot(&Bp.vector, &Bq.vector, c, s);
     }
 }

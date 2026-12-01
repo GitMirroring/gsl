@@ -3380,6 +3380,8 @@ main(void)
   gsl_test(test_SV_scaling(r),           "SVD of scaled matrices");
   gsl_test(test_SV_graded(),             "SVD of graded bidiagonal matrices");
   gsl_test(test_SV_rank_scaled(r),       "SVD of scaled rank deficient matrices");
+  gsl_test(test_SV_tall(r),              "SVD of tall matrices");
+  gsl_test(test_SV_values_large(r),      "SV_values of large matrices with known SVD");
   gsl_test(test_bidiag_decomp2(r),       "Bidiagonalization in panels");
   gsl_test(test_bidiagc_decomp(r),       "Complex bidiagonalization in panels");
   gsl_test(test_SV_decomp2(r),           "SVD with block reflectors");

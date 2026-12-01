@@ -262,12 +262,38 @@ gsl_linalg_LQ_unpack_r (const gsl_matrix * LQ, const gsl_matrix * T, gsl_matrix 
 
       gsl_matrix_set_identity(Q);
 
+      /*
+       * Q(i:N-1,i:N-1) := (I - t y y^T) Q(i:N-1,i:N-1), y = [ 1 ; y1 ]:
+       * column i and row i of Q(i:,i:) are still those of the identity, so
+       * with w = Q(i+1:,i+1:)^T y1, computed in the zero part Q(i+1:N-1,i)
+       * of column i,
+       *
+       *   Q(i,i+1:)   = -t w^T
+       *   Q(i+1:,i+1:) -= t y1 w^T
+       *   Q(i:,i)     = [ 1 - t ; -t y1 ]
+       */
       for (i = M; i-- > 0; )
         {
-          gsl_vector_const_view y = gsl_matrix_const_subrow(LQ, i, i, N - i);
-          gsl_matrix_view m = gsl_matrix_submatrix(Q, i, i, N - i, N - i);
           const double ti = gsl_matrix_get(T, i % nb, i);
-          gsl_linalg_householder_hm(ti, &y.vector, &m.matrix);
+          const size_t n = N - i - 1;
+
+          if (n > 0)
+            {
+              gsl_vector_const_view y1 = gsl_matrix_const_subrow(LQ, i, i + 1, n);
+              gsl_vector_view w = gsl_matrix_subcolumn(Q, i, i + 1, n);
+              gsl_vector_view qi = gsl_matrix_subrow(Q, i, i + 1, n);
+              gsl_matrix_view Q22 = gsl_matrix_submatrix(Q, i + 1, i + 1, n, n);
+
+              gsl_blas_dgemv(CblasTrans, 1.0, &Q22.matrix, &y1.vector, 0.0, &w.vector);
+              gsl_blas_dger(-ti, &y1.vector, &w.vector, &Q22.matrix);
+
+              gsl_vector_memcpy(&qi.vector, &w.vector);
+              gsl_vector_scale(&qi.vector, -ti);
+              gsl_vector_memcpy(&w.vector, &y1.vector);
+              gsl_vector_scale(&w.vector, -ti);
+            }
+
+          gsl_matrix_set(Q, i, i, 1.0 - ti);
         }
 
       gsl_matrix_transpose(Q);

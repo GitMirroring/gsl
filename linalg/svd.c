@@ -32,8 +32,12 @@
 /*
  * gsl_linalg_SV_values(): two-stage bidiagonalization for N >= SVD_TWO_STAGE_MIN
  * (at least 6), where it is faster than the one-stage bidiagonalization
+ * (the crossover was near N = 780 on the machine where this was tuned,
+ * with a band width of 32), and when B and C have at most N/10 columns in
+ * all: the band stage applies O(N^2) rotations to the rows of B and C, the
+ * one-stage path Level 3 BLAS block reflectors
  */
-#define SVD_TWO_STAGE_MIN 500
+#define SVD_TWO_STAGE_MIN 800
 
 /* algorithms of the SVD of a wide matrix (svd_wide()) */
 #define SVD_GOLUB_REINSCH  0
@@ -49,7 +53,14 @@
 #define SVD_BLOCK_MIN 48
 #define SVD_NB        32
 
-static int svd_wide (gsl_matrix * A, gsl_matrix * X, gsl_matrix * V, gsl_vector * S,
+/*
+ * gsl_linalg_SV_decomp() and gsl_linalg_SV_values() compute a QR
+ * decomposition first for M >= SVD_QR_RATIO * N: the SVD of R (N-by-N) is
+ * then much cheaper than that of A
+ */
+#define SVD_QR_RATIO  1.3
+
+static int svd_wide (gsl_matrix * A, gsl_matrix * X, gsl_matrix * R, gsl_matrix * V, gsl_vector * S,
                      gsl_vector * work, const int method);
 static void svd_column (gsl_matrix * A, gsl_matrix * V, gsl_vector * S);
 static int svd_decomp_jacobi_body (gsl_matrix * A, gsl_matrix * Q, gsl_vector * S);
@@ -57,7 +68,7 @@ static int svd_decomp_mod_body (gsl_matrix * A,
                           gsl_matrix * X,
                           gsl_matrix * V, gsl_vector * S, gsl_vector * work);
 static int svd_values_body (gsl_matrix * A, gsl_matrix * B, gsl_matrix * C, gsl_vector * S, gsl_matrix * work);
-static int svd_decomp2_body (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_matrix * work);
+static int svd_decomp2_body (gsl_matrix * A, gsl_matrix * X, gsl_matrix * V, gsl_vector * S, gsl_matrix * work);
 static int svd_decomp_body (gsl_matrix * A, gsl_matrix * V, gsl_vector * S,
                       gsl_vector * work);
 static int svd_decomp_tall (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_vector * f,
@@ -67,6 +78,7 @@ static int svd_bidiag_blocked (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, g
 static int svd_values_onestage (gsl_matrix * A, gsl_matrix * B, gsl_matrix * C, gsl_vector * S,
                                 gsl_vector * f, gsl_matrix * wb, gsl_matrix * work);
 static int svd_form_Q (gsl_matrix * A, const size_t K, const gsl_vector * tau, gsl_matrix * work);
+static int svd_decomp_qr (gsl_matrix * A, gsl_matrix * X, gsl_matrix * V, gsl_vector * S, gsl_matrix * work);
 
 /* Factorise a general M x N matrix A into,
  *
@@ -121,6 +133,9 @@ gsl_linalg_SV_decomp2()
 with a workspace which allows U and V to be formed with Level 3 BLAS
 
 Inputs: A    - M-by-N matrix; on output, U
+        X    - K-by-K workspace, K = MIN(M,N), or NULL; with X, a QR
+               decomposition is computed first for M >= 1.3 N (or
+               N >= 1.3 M), see note 3
         V    - (output) N-by-N matrix V
         S    - (output) singular values in decreasing order, length N
         work - workspace, nb-by-L with L >= 2*max(M,N) + 4*min(M,N); its
@@ -138,10 +153,13 @@ implicit QR iteration is applied to the bidiagonal matrix, its rotations
 being accumulated in U and V
 
 2) For M < N, see gsl_linalg_SV_decomp()
+
+3) For a tall matrix the SVD of the triangular factor of A = Q R, in X,
+is much cheaper than that of A: R = U_R S V^T, U = Q U_R (svd_decomp_qr())
 */
 
 int
-gsl_linalg_SV_decomp2 (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_matrix * work)
+gsl_linalg_SV_decomp2 (gsl_matrix * A, gsl_matrix * X, gsl_matrix * V, gsl_vector * S, gsl_matrix * work)
 {
   gsl_matrix * Am = A;
   const double anrm = svd_max_abs (Am);
@@ -151,7 +169,7 @@ gsl_linalg_SV_decomp2 (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_matri
   /* scale A by a power of 2 when its elements are huge or tiny */
   svd_scale_matrix (Am, -e);
 
-  status = svd_decomp2_body (A, V, S, work);
+  status = svd_decomp2_body (A, X, V, S, work);
 
   if (e != 0)
     {
@@ -669,7 +687,7 @@ svd_decomp_body (gsl_matrix * A, gsl_matrix * V, gsl_vector * S,
 
   if (M < N)
     {
-      return svd_wide (A, NULL, V, S, work, SVD_GOLUB_REINSCH);
+      return svd_wide (A, NULL, NULL, V, S, work, SVD_GOLUB_REINSCH);
     }
 
   /* Handle the case of N = 1 (SVD of a column vector) */
@@ -686,6 +704,30 @@ svd_decomp_body (gsl_matrix * A, gsl_matrix * V, gsl_vector * S,
 
       return svd_decomp_tall (A, V, S, &f.vector, NULL);
     }
+  else if (M >= SVD_QR_RATIO * N)
+    {
+      /* tall matrix: QR decomposition first (svd_decomp_qr()), with an
+         allocated N-by-N matrix for R */
+      gsl_matrix * X = gsl_matrix_alloc (N, N);
+      gsl_matrix * mwork = gsl_matrix_alloc (GSL_MIN (SVD_NB, N), 6 * N);
+      int status;
+
+      if (X == NULL || mwork == NULL)
+        {
+          if (X)
+            gsl_matrix_free (X);
+          if (mwork)
+            gsl_matrix_free (mwork);
+          GSL_ERROR ("failed to allocate workspace", GSL_ENOMEM);
+        }
+
+      status = svd_decomp_qr (A, X, V, S, mwork);
+
+      gsl_matrix_free (X);
+      gsl_matrix_free (mwork);
+
+      return status;
+    }
   else
     {
       /* gsl_linalg_SV_decomp2() with an allocated workspace */
@@ -697,7 +739,7 @@ svd_decomp_body (gsl_matrix * A, gsl_matrix * V, gsl_vector * S,
           GSL_ERROR ("failed to allocate workspace", GSL_ENOMEM);
         }
 
-      status = gsl_linalg_SV_decomp2 (A, V, S, mwork);
+      status = gsl_linalg_SV_decomp2 (A, NULL, V, S, mwork);
 
       gsl_matrix_free (mwork);
 
@@ -706,7 +748,7 @@ svd_decomp_body (gsl_matrix * A, gsl_matrix * V, gsl_vector * S,
 }
 
 static int
-svd_decomp2_body (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_matrix * work)
+svd_decomp2_body (gsl_matrix * A, gsl_matrix * X, gsl_matrix * V, gsl_vector * S, gsl_matrix * work)
 {
   const size_t M = A->size1;
   const size_t N = A->size2;
@@ -727,9 +769,18 @@ svd_decomp2_body (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_matrix * w
     {
       GSL_ERROR ("workspace must be nb-by-L with L >= 2*max(M,N) + 4*min(M,N)", GSL_EBADLEN);
     }
+  else if (X != NULL && (X->size1 != GSL_MIN (M, N) || X->size2 != GSL_MIN (M, N)))
+    {
+      GSL_ERROR ("matrix X must be K-by-K with K = MIN(M,N)", GSL_EBADLEN);
+    }
   else if (M < N)
     {
-      return svd_wide (A, work, V, S, NULL, SVD_GOLUB_REINSCH2);
+      return svd_wide (A, work, X, V, S, NULL, SVD_GOLUB_REINSCH2);
+    }
+  else if (X != NULL && N >= SVD_BLOCK_MIN && M >= SVD_QR_RATIO * N)
+    {
+      /* tall matrix: QR decomposition first */
+      return svd_decomp_qr (A, X, V, S, work);
     }
   else if (N == 1)
     {
@@ -806,7 +857,51 @@ svd_values_body (gsl_matrix * A, gsl_matrix * B, gsl_matrix * C, gsl_vector * S,
 
       return GSL_SUCCESS;
     }
-  else if (N < SVD_TWO_STAGE_MIN)
+  else if (M >= SVD_QR_RATIO * N)
+    {
+      /*
+       * tall matrix: A = Q R, U^T B = U_R^T (Q^T B), and the SVD of R is
+       * computed in place in the first N rows of A, with the first N rows
+       * of Q^T B; the other rows of Q^T B are the residual components
+       */
+      const size_t nb = GSL_MIN (work->size1, N);
+      gsl_matrix_view T = gsl_matrix_submatrix (work, 0, 0, nb, N);
+      gsl_matrix_view R = gsl_matrix_submatrix (A, 0, 0, N, N);
+      gsl_matrix_view Bt;
+      int status;
+      size_t j;
+
+      status = gsl_linalg_QR_decomp_r (A, &T.matrix);
+      if (status)
+        return status;
+
+      /* B := Q^T B, one panel at a time */
+      for (j = 0; j < N && KB > 0; j += nb)
+        {
+          const size_t b = GSL_MIN (nb, N - j);
+          gsl_matrix_const_view Y = gsl_matrix_const_submatrix (A, j, j, M - j, b);
+          gsl_matrix_const_view Tj = gsl_matrix_const_submatrix (&T.matrix, 0, j, b, b);
+          gsl_matrix_view Wj = gsl_matrix_submatrix (work, 0, N, b, KB);
+          gsl_matrix_view Bj = gsl_matrix_submatrix (B, j, 0, M - j, KB);
+
+          status = gsl_linalg_QR_QTmat_r (&Y.matrix, &Tj.matrix, &Bj.matrix, &Wj.matrix);
+          if (status)
+            return status;
+        }
+
+      /* R, with zeros below the diagonal */
+      for (j = 0; j + 1 < N; ++j)
+        {
+          gsl_vector_view c = gsl_matrix_subcolumn (&R.matrix, j, j + 1, N - j - 1);
+          gsl_vector_set_zero (&c.vector);
+        }
+
+      if (B != NULL)
+        Bt = gsl_matrix_submatrix (B, 0, 0, N, KB);
+
+      return svd_values_body (&R.matrix, (B != NULL) ? &Bt.matrix : NULL, C, S, work);
+    }
+  else if (N < SVD_TWO_STAGE_MIN || 10 * (KB + KC) > N)
     {
       /* small matrices: one-stage bidiagonalization (gsl_linalg_bidiag_decomp2()),
          with the superdiagonal in the last N elements of the first row of the workspace */
@@ -938,7 +1033,7 @@ svd_decomp_mod_body (gsl_matrix * A,
 
   if (M < N)
     {
-      return svd_wide (A, X, V, S, work, SVD_MODIFIED);
+      return svd_wide (A, X, NULL, V, S, work, SVD_MODIFIED);
     }
 
   if (N == 1)
@@ -955,6 +1050,24 @@ svd_decomp_mod_body (gsl_matrix * A,
         }
 
       return GSL_SUCCESS;
+    }
+
+  if (N >= SVD_BLOCK_MIN)
+    {
+      /* Level 3 BLAS: svd_decomp_qr() with an allocated workspace */
+      gsl_matrix * mwork = gsl_matrix_alloc (GSL_MIN (SVD_NB, N), 6 * N);
+      int status;
+
+      if (mwork == NULL)
+        {
+          GSL_ERROR ("failed to allocate workspace", GSL_ENOMEM);
+        }
+
+      status = svd_decomp_qr (A, X, V, S, mwork);
+
+      gsl_matrix_free (mwork);
+
+      return status;
     }
 
   /* Convert A into an upper triangular matrix R */
@@ -1060,7 +1173,7 @@ svd_decomp_jacobi_body (gsl_matrix * A, gsl_matrix * Q, gsl_vector * S)
     }
   else if (A->size1 < A->size2)
     {
-      return svd_wide (A, NULL, Q, S, NULL, SVD_JACOBI);
+      return svd_wide (A, NULL, NULL, Q, S, NULL, SVD_JACOBI);
     }
   else
     {
@@ -1522,6 +1635,78 @@ svd_form_Q (gsl_matrix * A, const size_t K, const gsl_vector * tau, gsl_matrix *
 }
 
 /*
+svd_decomp_qr()
+  SVD of a tall M-by-N matrix, M >= N >= 2, through its QR decomposition:
+A = Q R, R = U_R S V^T, so that U = Q U_R
+
+Inputs: A    - M-by-N matrix; on output, U
+        X    - N-by-N workspace, for R and then U_R
+        V    - (output) N-by-N matrix V
+        S    - (output) singular values, length N
+        work - workspace, nb-by-L with L >= 6*N: T of the QR decomposition
+               (first N columns), then the workspace of
+               gsl_linalg_SV_decomp2() and svd_form_Q()
+
+Notes:
+1) All steps use Level 3 BLAS: the blocked QR decomposition, the SVD of R,
+the formation of Q in place, and U = Q U_R in panels of nb rows
+
+2) Once R is copied to X, the Householder scalars are kept on the
+diagonal of A, which svd_form_Q() overwrites only after it has read them
+*/
+
+static int
+svd_decomp_qr (gsl_matrix * A, gsl_matrix * X, gsl_matrix * V, gsl_vector * S, gsl_matrix * work)
+{
+  const size_t M = A->size1;
+  const size_t N = A->size2;
+  const size_t nb = GSL_MIN (work->size1, N);
+  gsl_matrix_view T = gsl_matrix_submatrix (work, 0, 0, nb, N);
+  gsl_matrix_view W = gsl_matrix_submatrix (work, 0, 0, nb, 6 * N);
+  gsl_vector_view tau = gsl_matrix_diagonal (A);
+  int status;
+  size_t i;
+
+  /* A = Q R */
+  status = gsl_linalg_QR_decomp_r (A, &T.matrix);
+  if (status)
+    return status;
+
+  /* X = R; tau on the diagonal of A */
+  gsl_matrix_set_zero (X);
+  {
+    gsl_matrix_const_view R = gsl_matrix_const_submatrix (A, 0, 0, N, N);
+    gsl_matrix_tricpy (CblasUpper, CblasNonUnit, X, &R.matrix);
+  }
+
+  for (i = 0; i < N; ++i)
+    gsl_vector_set (&tau.vector, i, gsl_matrix_get (&T.matrix, i % nb, i));
+
+  /* R = U_R S V^T, U_R in X */
+  status = gsl_linalg_SV_decomp2 (X, NULL, V, S, &W.matrix);
+  if (status)
+    return status;
+
+  /* A := Q (thin), in place */
+  status = svd_form_Q (A, N, &tau.vector, &W.matrix);
+  if (status)
+    return status;
+
+  /* U = Q U_R, nb rows at a time */
+  for (i = 0; i < M; i += nb)
+    {
+      const size_t b = GSL_MIN (nb, M - i);
+      gsl_matrix_view Ai = gsl_matrix_submatrix (A, i, 0, b, N);
+      gsl_matrix_view Wi = gsl_matrix_submatrix (work, 0, 0, b, N);
+
+      gsl_blas_dgemm (CblasNoTrans, CblasNoTrans, 1.0, &Ai.matrix, X, 0.0, &Wi.matrix);
+      gsl_matrix_memcpy (&Ai.matrix, &Wi.matrix);
+    }
+
+  return GSL_SUCCESS;
+}
+
+/*
 svd_values_onestage()
   gsl_linalg_SV_values() with the one-stage bidiagonalization
 A = U_B B_d V_B^T of gsl_linalg_bidiag_decomp2(), N >= 2
@@ -1624,6 +1809,8 @@ Inputs: A      - on input, M-by-N matrix; on output, U in its first M
                  columns and zero in the others
         X      - workspace of SVD_MODIFIED, N-by-N; workspace of
                  gsl_linalg_SV_decomp2() for SVD_GOLUB_REINSCH2; otherwise NULL
+        R      - M-by-M matrix X of gsl_linalg_SV_decomp2() for
+                 SVD_GOLUB_REINSCH2, or NULL
         V      - (output) N-by-N orthogonal matrix
         S      - (output) singular values, length N; S_i = 0 for i >= M
         work   - workspace of SVD_GOLUB_REINSCH and SVD_MODIFIED, length N;
@@ -1647,7 +1834,7 @@ about the error of those singular values (as for tall matrices)
 */
 
 static int
-svd_wide (gsl_matrix * A, gsl_matrix * X, gsl_matrix * V, gsl_vector * S,
+svd_wide (gsl_matrix * A, gsl_matrix * X, gsl_matrix * R, gsl_matrix * V, gsl_vector * S,
           gsl_vector * work, const int method)
 {
   const size_t M = A->size1;
@@ -1669,7 +1856,7 @@ svd_wide (gsl_matrix * A, gsl_matrix * X, gsl_matrix * V, gsl_vector * S,
     }
   else if (method == SVD_GOLUB_REINSCH2)
     {
-      status = gsl_linalg_SV_decomp2 (&AT.matrix, &U.matrix, &s.vector, X);
+      status = gsl_linalg_SV_decomp2 (&AT.matrix, R, &U.matrix, &s.vector, X);
     }
   else if (method == SVD_MODIFIED)
     {

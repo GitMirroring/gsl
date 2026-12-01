@@ -706,12 +706,24 @@ static void
 bband_rot_rows (gsl_matrix_complex * B, const size_t p, const size_t q, const double c,
                 const gsl_complex s)
 {
-  if (B != NULL)
+  if (B != NULL && B->size2 > 0)
     {
       const size_t K = B->size2;
+      const double sr = GSL_REAL(s), si = GSL_IMAG(s);
+      double * x = (double *) gsl_matrix_complex_ptr(B, p, 0);
+      double * y = (double *) gsl_matrix_complex_ptr(B, q, 0);
       size_t j;
 
-      for (j = 0; j < K; ++j)
-        bband_rot(c, s, gsl_matrix_complex_ptr(B, p, j), gsl_matrix_complex_ptr(B, q, j));
+      /* the rows are contiguous: the loop of bband_rot() over both of them */
+      for (j = 0; j < 2 * K; j += 2)
+        {
+          const double xr = x[j], xi = x[j + 1];
+          const double yr = y[j], yi = y[j + 1];
+
+          x[j] = c * xr + (sr * yr - si * yi);
+          x[j + 1] = c * xi + (sr * yi + si * yr);
+          y[j] = c * yr - (sr * xr + si * xi);
+          y[j + 1] = c * yi - (sr * xi - si * xr);
+        }
     }
 }

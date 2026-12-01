@@ -574,7 +574,7 @@ bidiag_panel (gsl_matrix * A, gsl_vector * tau_U, gsl_vector * tau_V, gsl_matrix
   const size_t m = A->size1;
   const size_t n = A->size2;
   const size_t nb = tau_U->size;
-  size_t c, j;
+  size_t c;
 
   for (c = 0; c < nb; c++)
     {
@@ -584,16 +584,25 @@ bidiag_panel (gsl_matrix * A, gsl_vector * tau_U, gsl_vector * tau_V, gsl_matrix
       gsl_vector_view x = gsl_matrix_subrow (X, c, c + 1, m - c - 1);
       gsl_matrix_const_view A1 = gsl_matrix_const_submatrix (A, c, c + 1, m - c, n - c - 1);
       gsl_matrix_const_view A2 = gsl_matrix_const_submatrix (A, c + 1, c + 1, m - c - 1, n - c - 1);
-      double tau, s;
+      gsl_matrix_const_view Pc1 = gsl_matrix_const_submatrix (P, 0, c + 1, c + 1, n - c - 1);   /* P(0:c,c+1:n) */
+      gsl_matrix_const_view Vc1 = gsl_matrix_const_submatrix (A, c + 1, 0, m - c - 1, c + 1);   /* V(c+1:m,0:c) */
 
-      /* column c of the true matrix: a := a - V(c:m,0:c) P(0:c,c) - X^T(c:m,0:c) R(0:c,c) */
-      for (j = 0; j < c; j++)
+      /* elements P(c,0:c) and X(c,0:c) are not used: they hold the
+         short vectors of the updates below */
+      gsl_vector_view t1 = gsl_matrix_subrow (P, c, 0, c + 1);
+      gsl_vector_view t2 = gsl_matrix_subrow (X, c, 0, c + 1);
+      double tau;
+
+      if (c > 0)
         {
-          gsl_vector_const_view vj = gsl_matrix_const_subcolumn (A, j, c, m - c);
-          gsl_vector_const_view xj = gsl_matrix_const_subrow (X, j, c, m - c);
+          gsl_matrix_const_view V = gsl_matrix_const_submatrix (A, c, 0, m - c, c);        /* V(c:m,0:c-1) */
+          gsl_matrix_const_view Xc = gsl_matrix_const_submatrix (X, 0, c, c, m - c);       /* X^T(c:m,0:c-1)^T */
+          gsl_vector_const_view pc = gsl_matrix_const_subcolumn (P, c, 0, c);              /* P(0:c-1,c) */
+          gsl_vector_const_view rc = gsl_matrix_const_subcolumn (A, c, 0, c);              /* R(0:c-1,c) */
 
-          gsl_blas_daxpy (-gsl_matrix_get (P, j, c), &vj.vector, &col.vector);
-          gsl_blas_daxpy (-gsl_matrix_get (A, j, c), &xj.vector, &col.vector);
+          /* column c of the true matrix: a := a - V(c:m,0:c) P(0:c,c) - X^T(c:m,0:c) R(0:c,c) */
+          gsl_blas_dgemv (CblasNoTrans, -1.0, &V.matrix, &pc.vector, 1.0, &col.vector);
+          gsl_blas_dgemv (CblasTrans, -1.0, &Xc.matrix, &rc.vector, 1.0, &col.vector);
         }
 
       /* Householder transformation of the column */
@@ -605,35 +614,37 @@ bidiag_panel (gsl_matrix * A, gsl_vector * tau_U, gsl_vector * tau_V, gsl_matrix
       /* p = tau u^T A(true)(c:m,c+1:n) */
       gsl_blas_dgemv (CblasTrans, 1.0, &A1.matrix, &col.vector, 0.0, &p.vector);
 
-      for (j = 0; j < c; j++)
+      if (c > 0)
         {
-          gsl_vector_const_view vj = gsl_matrix_const_subcolumn (A, j, c, m - c);
-          gsl_vector_const_view xj = gsl_matrix_const_subrow (X, j, c, m - c);
-          gsl_vector_const_view pj = gsl_matrix_const_subrow (P, j, c + 1, n - c - 1);
-          gsl_vector_const_view rj = gsl_matrix_const_subrow (A, j, c + 1, n - c - 1);
+          gsl_matrix_const_view V = gsl_matrix_const_submatrix (A, c, 0, m - c, c);
+          gsl_matrix_const_view Xc = gsl_matrix_const_submatrix (X, 0, c, c, m - c);
+          gsl_matrix_const_view P0 = gsl_matrix_const_submatrix (P, 0, c + 1, c, n - c - 1);  /* P(0:c-1,c+1:n) */
+          gsl_matrix_const_view R0 = gsl_matrix_const_submatrix (A, 0, c + 1, c, n - c - 1);  /* R(0:c-1,c+1:n) */
+          gsl_vector_view s1 = gsl_vector_subvector (&t1.vector, 0, c);
+          gsl_vector_view s2 = gsl_vector_subvector (&t2.vector, 0, c);
 
-          gsl_blas_ddot (&col.vector, &vj.vector, &s);
-          gsl_blas_daxpy (-s, &pj.vector, &p.vector);
-
-          gsl_blas_ddot (&col.vector, &xj.vector, &s);
-          gsl_blas_daxpy (-s, &rj.vector, &p.vector);
+          /* p := p - P0^T (V^T u) - R0^T (X u) */
+          gsl_blas_dgemv (CblasTrans, 1.0, &V.matrix, &col.vector, 0.0, &s1.vector);
+          gsl_blas_dgemv (CblasNoTrans, 1.0, &Xc.matrix, &col.vector, 0.0, &s2.vector);
+          gsl_blas_dgemv (CblasTrans, -1.0, &P0.matrix, &s1.vector, 1.0, &p.vector);
+          gsl_blas_dgemv (CblasTrans, -1.0, &R0.matrix, &s2.vector, 1.0, &p.vector);
         }
 
       gsl_blas_dscal (tau, &p.vector);
 
       /* row c of the true matrix: r := r - V(c,0:c+1) P(0:c+1,c+1:n) - X^T(c,0:c) R(0:c,c+1:n) */
-      for (j = 0; j <= c; j++)
+      {
+        gsl_vector_const_view vc = gsl_matrix_const_subrow (A, c, 0, c + 1);
+
+        gsl_blas_dgemv (CblasTrans, -1.0, &Pc1.matrix, &vc.vector, 1.0, &row.vector);
+      }
+
+      if (c > 0)
         {
-          gsl_vector_const_view pj = gsl_matrix_const_subrow (P, j, c + 1, n - c - 1);
+          gsl_matrix_const_view R0 = gsl_matrix_const_submatrix (A, 0, c + 1, c, n - c - 1);
+          gsl_vector_const_view xc = gsl_matrix_const_subcolumn (X, c, 0, c);              /* X^T(c,0:c-1) */
 
-          gsl_blas_daxpy (-gsl_matrix_get (A, c, j), &pj.vector, &row.vector);
-        }
-
-      for (j = 0; j < c; j++)
-        {
-          gsl_vector_const_view rj = gsl_matrix_const_subrow (A, j, c + 1, n - c - 1);
-
-          gsl_blas_daxpy (-gsl_matrix_get (X, j, c), &rj.vector, &row.vector);
+          gsl_blas_dgemv (CblasTrans, -1.0, &R0.matrix, &xc.vector, 1.0, &row.vector);
         }
 
       /* Householder transformation of the row */
@@ -645,22 +656,19 @@ bidiag_panel (gsl_matrix * A, gsl_vector * tau_U, gsl_vector * tau_V, gsl_matrix
       /* x = tau A(true)(c+1:m,c+1:n) r^T */
       gsl_blas_dgemv (CblasNoTrans, 1.0, &A2.matrix, &row.vector, 0.0, &x.vector);
 
-      for (j = 0; j <= c; j++)
+      /* x := x - V(c+1:m,0:c+1) (P(0:c+1,c+1:n) r^T) */
+      gsl_blas_dgemv (CblasNoTrans, 1.0, &Pc1.matrix, &row.vector, 0.0, &t1.vector);
+      gsl_blas_dgemv (CblasNoTrans, -1.0, &Vc1.matrix, &t1.vector, 1.0, &x.vector);
+
+      if (c > 0)
         {
-          gsl_vector_const_view pj = gsl_matrix_const_subrow (P, j, c + 1, n - c - 1);
-          gsl_vector_const_view vj = gsl_matrix_const_subcolumn (A, j, c + 1, m - c - 1);
+          gsl_matrix_const_view R0 = gsl_matrix_const_submatrix (A, 0, c + 1, c, n - c - 1);
+          gsl_matrix_const_view X1 = gsl_matrix_const_submatrix (X, 0, c + 1, c, m - c - 1);  /* X^T(c+1:m,0:c-1)^T */
+          gsl_vector_view s2 = gsl_vector_subvector (&t2.vector, 0, c);
 
-          gsl_blas_ddot (&pj.vector, &row.vector, &s);
-          gsl_blas_daxpy (-s, &vj.vector, &x.vector);
-        }
-
-      for (j = 0; j < c; j++)
-        {
-          gsl_vector_const_view rj = gsl_matrix_const_subrow (A, j, c + 1, n - c - 1);
-          gsl_vector_const_view xj = gsl_matrix_const_subrow (X, j, c + 1, m - c - 1);
-
-          gsl_blas_ddot (&rj.vector, &row.vector, &s);
-          gsl_blas_daxpy (-s, &xj.vector, &x.vector);
+          /* x := x - X^T(c+1:m,0:c) (R(0:c,c+1:n) r^T) */
+          gsl_blas_dgemv (CblasNoTrans, 1.0, &R0.matrix, &row.vector, 0.0, &s2.vector);
+          gsl_blas_dgemv (CblasTrans, -1.0, &X1.matrix, &s2.vector, 1.0, &x.vector);
         }
 
       gsl_blas_dscal (tau, &x.vector);

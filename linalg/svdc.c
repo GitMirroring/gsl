@@ -42,21 +42,33 @@
 /*
  * gsl_linalg_complex_SV_values(): two-stage bidiagonalization for
  * N >= SVDC_TWO_STAGE_MIN (at least 6), where it is faster than the
- * one-stage bidiagonalization
+ * one-stage bidiagonalization (the crossover was near N = 1350 on the
+ * machine where this was tuned, with a band width of 32), and when B and C
+ * have at most N/10 columns in all (see svd.c)
  */
-#define SVDC_TWO_STAGE_MIN 640
+#define SVDC_TWO_STAGE_MIN 1400
+
+/* gsl_linalg_complex_SV_values() computes a QR decomposition first for
+   M >= SVDC_QR_RATIO * N (see svd.c) */
+#define SVDC_QR_RATIO 1.3
+
+/* gsl_linalg_complex_SV_decomp() with X: QR decomposition first for
+   N >= SVDC_BLOCK_MIN and M >= SVDC_QR_RATIO * N */
+#define SVDC_BLOCK_MIN 48
 
 static void svdc_column (gsl_matrix_complex * A, gsl_matrix_complex * V, gsl_vector * S);
 static int svdc_values_body (gsl_matrix_complex * A, gsl_matrix_complex * B, gsl_matrix_complex * C,
                               gsl_vector * S, gsl_matrix_complex * work);
-static int svdc_decomp_body (gsl_matrix_complex * A, gsl_matrix_complex * V, gsl_vector * S,
-                              gsl_matrix_complex * work);
+static int svdc_decomp_body (gsl_matrix_complex * A, gsl_matrix_complex * X, gsl_matrix_complex * V,
+                             gsl_vector * S, gsl_matrix_complex * work);
 static int svdc_decomp_tall (gsl_matrix_complex * A, gsl_matrix_complex * V, gsl_vector * S,
                              gsl_vector * f, gsl_matrix_complex * work);
 static int svdc_bidiag_blocked (gsl_matrix_complex * A, gsl_matrix_complex * V, gsl_vector * S,
                                 gsl_vector * f, gsl_matrix_complex * work);
-static int svdc_wide (gsl_matrix_complex * A, gsl_matrix_complex * V, gsl_vector * S,
+static int svdc_wide (gsl_matrix_complex * A, gsl_matrix_complex * R, gsl_matrix_complex * V, gsl_vector * S,
                       gsl_matrix_complex * work);
+static int svdc_decomp_qr (gsl_matrix_complex * A, gsl_matrix_complex * X, gsl_matrix_complex * V, gsl_vector * S,
+                           gsl_matrix_complex * work);
 static int svdc_values_onestage (gsl_matrix_complex * A, gsl_matrix_complex * B, gsl_matrix_complex * C,
                                  gsl_vector * S, gsl_vector * f, gsl_vector_complex * tU,
                                  gsl_vector_complex * tV, gsl_matrix_complex * wb, gsl_matrix_complex * work);
@@ -68,6 +80,9 @@ gsl_linalg_complex_SV_decomp()
   Singular value decomposition of a complex M-by-N matrix, A = U S V^H
 
 Inputs: A    - M-by-N matrix; on output, U (M-by-N)
+        X    - K-by-K workspace, K = MIN(M,N), or NULL; with X, a QR
+               decomposition is computed first for tall matrices, as in
+               gsl_linalg_SV_decomp2()
         V    - (output) N-by-N unitary matrix V (not V^H)
         S    - (output) singular values in decreasing order, length N
         work - workspace, nb-by-L with L >= 2*max(M,N) + 4*min(M,N); its
@@ -93,7 +108,7 @@ counterpart of gsl_linalg_SV_decomp() with a vector workspace
 */
 
 int
-gsl_linalg_complex_SV_decomp (gsl_matrix_complex * A, gsl_matrix_complex * V, gsl_vector * S,
+gsl_linalg_complex_SV_decomp (gsl_matrix_complex * A, gsl_matrix_complex * X, gsl_matrix_complex * V, gsl_vector * S,
                               gsl_matrix_complex * work)
 {
   gsl_matrix_view Ar = gsl_matrix_view_array_with_tda (A->data, A->size1, 2 * A->size2, 2 * A->tda);
@@ -105,7 +120,7 @@ gsl_linalg_complex_SV_decomp (gsl_matrix_complex * A, gsl_matrix_complex * V, gs
   /* scale A by a power of 2 when its elements are huge or tiny */
   svd_scale_matrix (Am, -e);
 
-  status = svdc_decomp_body (A, V, S, work);
+  status = svdc_decomp_body (A, X, V, S, work);
 
   if (e != 0)
     {
@@ -179,8 +194,8 @@ gsl_linalg_complex_SV_values (gsl_matrix_complex * A, gsl_matrix_complex * B, gs
  *********************************************************/
 
 static int
-svdc_decomp_body (gsl_matrix_complex * A, gsl_matrix_complex * V, gsl_vector * S,
-                              gsl_matrix_complex * work)
+svdc_decomp_body (gsl_matrix_complex * A, gsl_matrix_complex * X, gsl_matrix_complex * V, gsl_vector * S,
+                  gsl_matrix_complex * work)
 {
   const size_t M = A->size1;
   const size_t N = A->size2;
@@ -201,9 +216,18 @@ svdc_decomp_body (gsl_matrix_complex * A, gsl_matrix_complex * V, gsl_vector * S
     {
       GSL_ERROR ("workspace must be nb-by-L with L >= 2*max(M,N) + 4*min(M,N)", GSL_EBADLEN);
     }
+  else if (X != NULL && (X->size1 != GSL_MIN (M, N) || X->size2 != GSL_MIN (M, N)))
+    {
+      GSL_ERROR ("matrix X must be K-by-K with K = MIN(M,N)", GSL_EBADLEN);
+    }
   else if (M < N)
     {
-      return svdc_wide (A, V, S, work);
+      return svdc_wide (A, X, V, S, work);
+    }
+  else if (X != NULL && N >= SVDC_BLOCK_MIN && M >= SVDC_QR_RATIO * N)
+    {
+      /* tall matrix: QR decomposition first */
+      return svdc_decomp_qr (A, X, V, S, work);
     }
   else if (N == 1)
     {
@@ -281,7 +305,47 @@ svdc_values_body (gsl_matrix_complex * A, gsl_matrix_complex * B, gsl_matrix_com
 
       return GSL_SUCCESS;
     }
-  else if (N < SVDC_TWO_STAGE_MIN)
+  else if (M >= SVDC_QR_RATIO * N)
+    {
+      /* tall matrix: QR decomposition first; see svd_values_body() (svd.c) */
+      const size_t nb = GSL_MIN (work->size1, N);
+      gsl_matrix_complex_view T = gsl_matrix_complex_submatrix (work, 0, 0, nb, N);
+      gsl_matrix_complex_view R = gsl_matrix_complex_submatrix (A, 0, 0, N, N);
+      gsl_matrix_complex_view Bt;
+      int status;
+      size_t j;
+
+      status = gsl_linalg_complex_QR_decomp_r (A, &T.matrix);
+      if (status)
+        return status;
+
+      /* B := Q^H B, one panel at a time */
+      for (j = 0; j < N && KB > 0; j += nb)
+        {
+          const size_t b = GSL_MIN (nb, N - j);
+          gsl_matrix_complex_const_view Y = gsl_matrix_complex_const_submatrix (A, j, j, M - j, b);
+          gsl_matrix_complex_const_view Tj = gsl_matrix_complex_const_submatrix (&T.matrix, 0, j, b, b);
+          gsl_matrix_complex_view Wj = gsl_matrix_complex_submatrix (work, 0, N, b, KB);
+          gsl_matrix_complex_view Bj = gsl_matrix_complex_submatrix (B, j, 0, M - j, KB);
+
+          status = gsl_linalg_complex_QR_QHmat_r (&Y.matrix, &Tj.matrix, &Bj.matrix, &Wj.matrix);
+          if (status)
+            return status;
+        }
+
+      /* R, with zeros below the diagonal */
+      for (j = 0; j + 1 < N; ++j)
+        {
+          gsl_vector_complex_view c = gsl_matrix_complex_subcolumn (&R.matrix, j, j + 1, N - j - 1);
+          gsl_vector_complex_set_zero (&c.vector);
+        }
+
+      if (B != NULL)
+        Bt = gsl_matrix_complex_submatrix (B, 0, 0, N, KB);
+
+      return svdc_values_body (&R.matrix, (B != NULL) ? &Bt.matrix : NULL, C, S, work);
+    }
+  else if (N < SVDC_TWO_STAGE_MIN || 10 * (KB + KC) > N)
     {
       /* small matrices: one-stage bidiagonalization (gsl_linalg_complex_bidiag_decomp()) */
       /* the Householder scalars and the superdiagonal (real parts) in the
@@ -644,6 +708,70 @@ svdc_form_Q (gsl_matrix_complex * A, const size_t K, const gsl_vector_complex * 
 }
 
 /*
+svdc_decomp_qr()
+  SVD of a tall complex M-by-N matrix through its QR decomposition: the
+complex version of svd_decomp_qr() (svd.c)
+
+Inputs: A    - M-by-N matrix; on output, U
+        X    - N-by-N workspace, for R and then U_R
+        V    - (output) N-by-N matrix V
+        S    - (output) singular values, length N
+        work - workspace, nb-by-L with L >= 6*N
+*/
+
+static int
+svdc_decomp_qr (gsl_matrix_complex * A, gsl_matrix_complex * X, gsl_matrix_complex * V, gsl_vector * S,
+                gsl_matrix_complex * work)
+{
+  const size_t M = A->size1;
+  const size_t N = A->size2;
+  const size_t nb = GSL_MIN (work->size1, N);
+  gsl_matrix_complex_view T = gsl_matrix_complex_submatrix (work, 0, 0, nb, N);
+  gsl_matrix_complex_view W = gsl_matrix_complex_submatrix (work, 0, 0, nb, 6 * N);
+  gsl_vector_complex_view tau = gsl_matrix_complex_diagonal (A);
+  int status;
+  size_t i;
+
+  /* A = Q R */
+  status = gsl_linalg_complex_QR_decomp_r (A, &T.matrix);
+  if (status)
+    return status;
+
+  /* X = R; tau on the diagonal of A */
+  gsl_matrix_complex_set_zero (X);
+  {
+    gsl_matrix_complex_const_view R = gsl_matrix_complex_const_submatrix (A, 0, 0, N, N);
+    gsl_matrix_complex_tricpy (CblasUpper, CblasNonUnit, X, &R.matrix);
+  }
+
+  for (i = 0; i < N; ++i)
+    gsl_vector_complex_set (&tau.vector, i, gsl_matrix_complex_get (&T.matrix, i % nb, i));
+
+  /* R = U_R S V^H, U_R in X */
+  status = gsl_linalg_complex_SV_decomp (X, NULL, V, S, &W.matrix);
+  if (status)
+    return status;
+
+  /* A := Q (thin), in place */
+  status = svdc_form_Q (A, N, &tau.vector, &W.matrix);
+  if (status)
+    return status;
+
+  /* U = Q U_R, nb rows at a time */
+  for (i = 0; i < M; i += nb)
+    {
+      const size_t b = GSL_MIN (nb, M - i);
+      gsl_matrix_complex_view Ai = gsl_matrix_complex_submatrix (A, i, 0, b, N);
+      gsl_matrix_complex_view Wi = gsl_matrix_complex_submatrix (work, 0, 0, b, N);
+
+      gsl_blas_zgemm (CblasNoTrans, CblasNoTrans, GSL_COMPLEX_ONE, &Ai.matrix, X, GSL_COMPLEX_ZERO, &Wi.matrix);
+      gsl_matrix_complex_memcpy (&Ai.matrix, &Wi.matrix);
+    }
+
+  return GSL_SUCCESS;
+}
+
+/*
 svdc_wide()
   SVD of a complex M-by-N matrix with M < N, from that of A^H; see
 svd_wide()
@@ -652,6 +780,7 @@ Inputs: A    - M-by-N matrix, M < N; on output, U in the first M columns,
                the others zero
         V    - (output) N-by-N unitary matrix
         S    - (output) singular values, length N; S(M:N-1) = 0
+        R    - M-by-M matrix X of gsl_linalg_complex_SV_decomp(), or NULL
         work - workspace of gsl_linalg_complex_SV_decomp()
 
 Notes:
@@ -663,7 +792,8 @@ is multiplied by R(i,i)
 */
 
 static int
-svdc_wide (gsl_matrix_complex * A, gsl_matrix_complex * V, gsl_vector * S, gsl_matrix_complex * work)
+svdc_wide (gsl_matrix_complex * A, gsl_matrix_complex * R, gsl_matrix_complex * V, gsl_vector * S,
+           gsl_matrix_complex * work)
 {
   const size_t M = A->size1;
   const size_t N = A->size2;
@@ -676,7 +806,7 @@ svdc_wide (gsl_matrix_complex * A, gsl_matrix_complex * V, gsl_vector * S, gsl_m
 
   gsl_matrix_complex_conjtrans_memcpy (&AT.matrix, A);
 
-  status = gsl_linalg_complex_SV_decomp (&AT.matrix, &U.matrix, &s.vector, work);
+  status = gsl_linalg_complex_SV_decomp (&AT.matrix, R, &U.matrix, &s.vector, work);
   if (status)
     return status;
 

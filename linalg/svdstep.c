@@ -262,18 +262,13 @@ svd_scale_vector (gsl_vector * S, const int e)
 static void
 svd_rot_rows (gsl_matrix * C, const size_t p, const size_t q, const double c, const double s)
 {
-  if (C != NULL)
+  if (C != NULL && C->size2 > 0)
     {
-      const size_t K = C->size2;
-      size_t j;
+      gsl_vector_view Cp = gsl_matrix_row (C, p);
+      gsl_vector_view Cq = gsl_matrix_row (C, q);
 
-      for (j = 0; j < K; j++)
-        {
-          double Cpj = gsl_matrix_get (C, p, j);
-          double Cqj = gsl_matrix_get (C, q, j);
-          gsl_matrix_set (C, p, j, c * Cpj - s * Cqj);
-          gsl_matrix_set (C, q, j, s * Cpj + c * Cqj);
-        }
+      /* row p := c row p - s row q, row q := s row p + c row q */
+      gsl_blas_drot (&Cp.vector, &Cq.vector, c, -s);
     }
 }
 

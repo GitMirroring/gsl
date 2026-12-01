@@ -467,7 +467,7 @@ regls_prepare (const int full, gsl_regls_workspace * w)
         gsl_matrix_view V = gsl_matrix_submatrix (w->V, 0, 0, ns, ns);
         gsl_vector_view ys = gsl_vector_subvector (w->work2, 0, ns);
 
-        status = gsl_linalg_SV_decomp2 (&Xs.matrix, &V.matrix, &S.vector, w->SVwork);
+        status = gsl_linalg_SV_decomp2 (&Xs.matrix, NULL, &V.matrix, &S.vector, w->SVwork);
         if (status)
           return status;
 
