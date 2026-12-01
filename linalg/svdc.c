@@ -47,6 +47,10 @@
 #define SVDC_TWO_STAGE_MIN 640
 
 static void svdc_column (gsl_matrix_complex * A, gsl_matrix_complex * V, gsl_vector * S);
+static int svdc_values_body (gsl_matrix_complex * A, gsl_matrix_complex * B, gsl_matrix_complex * C,
+                              gsl_vector * S, gsl_matrix_complex * work);
+static int svdc_decomp_body (gsl_matrix_complex * A, gsl_matrix_complex * V, gsl_vector * S,
+                              gsl_matrix_complex * work);
 static int svdc_decomp_tall (gsl_matrix_complex * A, gsl_matrix_complex * V, gsl_vector * S,
                              gsl_vector * f, gsl_matrix_complex * work);
 static int svdc_bidiag_blocked (gsl_matrix_complex * A, gsl_matrix_complex * V, gsl_vector * S,
@@ -92,6 +96,92 @@ int
 gsl_linalg_complex_SV_decomp (gsl_matrix_complex * A, gsl_matrix_complex * V, gsl_vector * S,
                               gsl_matrix_complex * work)
 {
+  gsl_matrix_view Ar = gsl_matrix_view_array_with_tda (A->data, A->size1, 2 * A->size2, 2 * A->tda);
+  gsl_matrix * Am = &Ar.matrix;
+  const double anrm = svd_max_abs (Am);
+  const int e = svd_scale_exponent (anrm);
+  int status;
+
+  /* scale A by a power of 2 when its elements are huge or tiny */
+  svd_scale_matrix (Am, -e);
+
+  status = svdc_decomp_body (A, V, S, work);
+
+  if (e != 0)
+    {
+      /* singular values of the scaled matrix; restore A for invalid arguments */
+      if (S->size == A->size2)
+        svd_scale_vector (S, e);
+
+      if (status == GSL_EBADLEN || status == GSL_ENOTSQR)
+        svd_scale_matrix (Am, e);
+    }
+
+  return status;
+}
+
+/*
+gsl_linalg_complex_SV_values()
+  Singular values of a complex M-by-N matrix A, M >= N, without the
+singular vectors; optionally U^H B and V^H C for matrices B and C, where
+A = U S V^H
+
+Inputs: A    - M-by-N matrix, M >= N; destroyed on output
+        B    - M-by-KB matrix, or NULL; on output, the first N rows are
+               U^H B, and rows N to M-1 are the components of B orthogonal
+               to the range of A
+        C    - N-by-KC matrix, or NULL; on output, V^H C
+        S    - (output) singular values in decreasing order, length N
+        work - workspace, nb-by-L with L >= M + 4*N + 2 + max(KB, KC); nb is
+               the band width of the two-stage bidiagonalization
+
+Return: success/error
+
+Notes:
+1) See gsl_linalg_SV_values(). The bidiagonal matrix of the second stage
+is real, and the real rotations of its QR iteration are applied to the
+rows of B and C
+
+2) The singular vectors are determined up to a common phase factor of each
+pair (u_i, v_i), and so are the rows of U^H B and V^H C
+*/
+
+int
+gsl_linalg_complex_SV_values (gsl_matrix_complex * A, gsl_matrix_complex * B, gsl_matrix_complex * C,
+                              gsl_vector * S, gsl_matrix_complex * work)
+{
+  gsl_matrix_view Ar = gsl_matrix_view_array_with_tda (A->data, A->size1, 2 * A->size2, 2 * A->tda);
+  gsl_matrix * Am = &Ar.matrix;
+  const double anrm = svd_max_abs (Am);
+  const int e = svd_scale_exponent (anrm);
+  int status;
+
+  /* scale A by a power of 2 when its elements are huge or tiny */
+  svd_scale_matrix (Am, -e);
+
+  status = svdc_values_body (A, B, C, S, work);
+
+  if (e != 0)
+    {
+      /* singular values of the scaled matrix; restore A for invalid arguments */
+      if (S->size == A->size2)
+        svd_scale_vector (S, e);
+
+      if (status == GSL_EBADLEN || status == GSL_ENOTSQR)
+        svd_scale_matrix (Am, e);
+    }
+
+  return status;
+}
+
+/*********************************************************
+ *                 INTERNAL ROUTINES                     *
+ *********************************************************/
+
+static int
+svdc_decomp_body (gsl_matrix_complex * A, gsl_matrix_complex * V, gsl_vector * S,
+                              gsl_matrix_complex * work)
+{
   const size_t M = A->size1;
   const size_t N = A->size2;
 
@@ -130,34 +220,8 @@ gsl_linalg_complex_SV_decomp (gsl_matrix_complex * A, gsl_matrix_complex * V, gs
     }
 }
 
-/*
-gsl_linalg_complex_SV_values()
-  Singular values of a complex M-by-N matrix A, M >= N, without the
-singular vectors; optionally U^H B and V^H C for matrices B and C, where
-A = U S V^H
-
-Inputs: A    - M-by-N matrix, M >= N; destroyed on output
-        B    - M-by-KB matrix, or NULL; on output, the first N rows are
-               U^H B, and rows N to M-1 are the components of B orthogonal
-               to the range of A
-        C    - N-by-KC matrix, or NULL; on output, V^H C
-        S    - (output) singular values in decreasing order, length N
-        work - workspace, nb-by-L with L >= M + 4*N + 2 + max(KB, KC); nb is
-               the band width of the two-stage bidiagonalization
-
-Return: success/error
-
-Notes:
-1) See gsl_linalg_SV_values(). The bidiagonal matrix of the second stage
-is real, and the real rotations of its QR iteration are applied to the
-rows of B and C
-
-2) The singular vectors are determined up to a common phase factor of each
-pair (u_i, v_i), and so are the rows of U^H B and V^H C
-*/
-
-int
-gsl_linalg_complex_SV_values (gsl_matrix_complex * A, gsl_matrix_complex * B, gsl_matrix_complex * C,
+static int
+svdc_values_body (gsl_matrix_complex * A, gsl_matrix_complex * B, gsl_matrix_complex * C,
                               gsl_vector * S, gsl_matrix_complex * work)
 {
   const size_t M = A->size1;
@@ -321,10 +385,6 @@ gsl_linalg_complex_SV_values (gsl_matrix_complex * A, gsl_matrix_complex * B, gs
                                 (C != NULL && KC > 0) ? &Cr.matrix : NULL);
     }
 }
-
-/*********************************************************
- *                 INTERNAL ROUTINES                     *
- *********************************************************/
 
 /* SVD of a complex column vector (N = 1): S = || a ||, U = a / || a ||, V = 1 */
 static void

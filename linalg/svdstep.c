@@ -53,16 +53,17 @@ chop_small_elements (gsl_vector * d, gsl_vector * f)
 
 }
 
+/*
+trailing_eigenvalue()
+  Shift of the QR step: the eigenvalue of the trailing 2-by-2 block of
+B^T B closest to its last diagonal element, where da, db are the last two
+diagonal elements of the upper bidiagonal B and fa, fb the last two
+superdiagonal elements (fa = 0 for a 2-by-2 matrix)
+*/
+
 static double
-trailing_eigenvalue (const gsl_vector * d, const gsl_vector * f)
+trailing_eigenvalue (const double da, const double db, const double fa, const double fb)
 {
-  const size_t n = d->size;
-
-  double da = gsl_vector_get (d, n - 2);
-  double db = gsl_vector_get (d, n - 1);
-  double fa = (n > 2) ? gsl_vector_get (f, n - 3) : 0.0;
-  double fb = gsl_vector_get (f, n - 2);
-
   double mu;
 
 #if GOLUB_VAN_LOAN_8_3_2
@@ -177,6 +178,71 @@ create_schur (double d0, double f0, double d1, double * c, double * s)
     {
       *c = 1.0;
       *s = 0.0;
+    }
+}
+
+/*
+svd_max_abs()
+  Largest absolute value of the elements of A; NaN if A has a NaN element
+(the matrix is then not scaled, and the results contain NaNs)
+*/
+
+static double
+svd_max_abs (const gsl_matrix * A)
+{
+  double amin, amax;
+
+  gsl_matrix_minmax (A, &amin, &amax);
+
+  return GSL_MAX (fabs (amin), fabs (amax));
+}
+
+/*
+svd_scale_exponent()
+  Exponent e of a power of 2 by which a matrix whose largest element has
+magnitude anrm is to be scaled, A := 2^(-e) A, so that its largest
+element is of order 1 when anrm is outside the range
+[ sqrt(DBL_MIN) / DBL_EPSILON, DBL_EPSILON / sqrt(DBL_MIN) ] (as LAPACK
+DGESVD), where the bidiagonalization and the singular vectors lose
+accuracy to underflow or overflow; 0 otherwise, also for A = 0
+*/
+
+static int
+svd_scale_exponent (const double anrm)
+{
+  const double smlnum = GSL_SQRT_DBL_MIN / GSL_DBL_EPSILON;
+  const double bignum = 1.0 / smlnum;
+  int e = 0;
+
+  if (anrm > 0.0 && gsl_finite (anrm) && (anrm < smlnum || anrm > bignum))
+    frexp (anrm, &e);
+
+  return e;
+}
+
+/* A := 2^e A, in two steps so that the factors do not overflow */
+static void
+svd_scale_matrix (gsl_matrix * A, const int e)
+{
+  if (e != 0)
+    {
+      const int e1 = e / 2;
+
+      gsl_matrix_scale (A, ldexp (1.0, e1));
+      gsl_matrix_scale (A, ldexp (1.0, e - e1));
+    }
+}
+
+/* S := 2^e S */
+static void
+svd_scale_vector (gsl_vector * S, const int e)
+{
+  if (e != 0)
+    {
+      size_t i;
+
+      for (i = 0; i < S->size; ++i)
+        gsl_vector_set (S, i, ldexp (gsl_vector_get (S, i), e));
     }
 }
 
@@ -357,6 +423,108 @@ svd_rot_cols (gsl_matrix * U, const size_t es, const size_t k0, const size_t n, 
                 }
 
               row[es * n] = up;
+            }
+        }
+    }
+}
+
+/*
+ * As svd_rot_cols(), with the rotations in the opposite direction: the
+ * rotation (c[j], s[j]) of the columns (q0-j-1, q0-j), j = 0, ..., n-1,
+ * U <= U G_0 G_1 ... G_{n-1}, for the QR steps which chase the bulge from
+ * the bottom of the bidiagonal matrix to the top
+ */
+static void
+svd_rot_cols_rev (gsl_matrix * U, const size_t es, const size_t q0, const size_t n, const double * c,
+                  const double * s)
+{
+  if (U != NULL)
+    {
+      const size_t M = U->size1;
+      const size_t tda = U->tda;
+      size_t i = 0, j, e;
+
+      if (es == 1)
+        {
+          for (; i + 4 <= M; i += 4)
+            {
+              double * r0 = U->data + i * tda + q0;
+              double * r1 = r0 + tda;
+              double * r2 = r1 + tda;
+              double * r3 = r2 + tda;
+              double u0 = r0[0], u1 = r1[0], u2 = r2[0], u3 = r3[0];
+
+              for (j = 0; j < n; j++)
+                {
+                  const double cj = c[j], sj = s[j];
+                  const double p0 = *(r0 - j - 1), p1 = *(r1 - j - 1), p2 = *(r2 - j - 1), p3 = *(r3 - j - 1);
+
+                  *(r0 - j) = sj * p0 + cj * u0;
+                  *(r1 - j) = sj * p1 + cj * u1;
+                  *(r2 - j) = sj * p2 + cj * u2;
+                  *(r3 - j) = sj * p3 + cj * u3;
+
+                  u0 = cj * p0 - sj * u0;
+                  u1 = cj * p1 - sj * u1;
+                  u2 = cj * p2 - sj * u2;
+                  u3 = cj * p3 - sj * u3;
+                }
+
+              *(r0 - n) = u0;
+              *(r1 - n) = u1;
+              *(r2 - n) = u2;
+              *(r3 - n) = u3;
+            }
+        }
+      else if (es == 2)
+        {
+          for (; i + 2 <= M; i += 2)
+            {
+              double * r0 = U->data + i * tda + 2 * q0;
+              double * r1 = r0 + tda;
+              double u0 = r0[0], v0 = r0[1], u1 = r1[0], v1 = r1[1];
+
+              for (j = 0; j < n; j++)
+                {
+                  const double cj = c[j], sj = s[j];
+                  const double p0 = *(r0 - 2 * j - 2), q0r = *(r0 - 2 * j - 1);
+                  const double p1 = *(r1 - 2 * j - 2), q1r = *(r1 - 2 * j - 1);
+
+                  *(r0 - 2 * j) = sj * p0 + cj * u0;
+                  *(r0 - 2 * j + 1) = sj * q0r + cj * v0;
+                  *(r1 - 2 * j) = sj * p1 + cj * u1;
+                  *(r1 - 2 * j + 1) = sj * q1r + cj * v1;
+
+                  u0 = cj * p0 - sj * u0;
+                  v0 = cj * q0r - sj * v0;
+                  u1 = cj * p1 - sj * u1;
+                  v1 = cj * q1r - sj * v1;
+                }
+
+              *(r0 - 2 * n) = u0;
+              *(r0 - 2 * n + 1) = v0;
+              *(r1 - 2 * n) = u1;
+              *(r1 - 2 * n + 1) = v1;
+            }
+        }
+
+      /* remaining rows, one chain at a time */
+      for (; i < M; i++)
+        {
+          for (e = 0; e < es; e++)
+            {
+              double * row = U->data + i * tda + es * q0 + e;
+              double uq = row[0];
+
+              for (j = 0; j < n; j++)
+                {
+                  const double up = *(row - es * (j + 1));
+
+                  *(row - es * j) = s[j] * up + c[j] * uq;
+                  uq = c[j] * up - s[j] * uq;
+                }
+
+              *(row - es * n) = uq;
             }
         }
     }
@@ -557,9 +725,33 @@ chase_out_trailing_zero (gsl_vector * d, gsl_vector * f, gsl_matrix * V, gsl_mat
     }
 }
 
+/*
+qrstep()
+  One implicit-shift QR step on the unreduced upper bidiagonal block (d, f)
+
+Inputs: d, f - diagonal and superdiagonal
+        U, V, C, D, es - see svd_bidiag_iterate()
+        up   - 0 to chase the bulge from the top to the bottom, with the
+               shift from the bottom of the block; 1 to chase it from the
+               bottom to the top, with the shift from the top
+
+Notes:
+1) The upward step is the downward step on the flipped matrix
+B' = J B^T J (J the reversal permutation), which is upper bidiagonal with
+d'(k) = d(n-1-k), f'(k) = f(n-2-k). B' := G1^T B' G2 is
+B := (J G2 J)^T B (J G1 J): a rotation (c, s) of the columns (k, k+1) of
+B' is the rotation (c, -s) of the rows (n-2-k, n-1-k) of B, which is
+accumulated in U and C, and a rotation of the rows of B' is a rotation of
+the columns of B, accumulated in V and D
+
+2) The direction is chosen as in LAPACK DBDSQR: from the larger end of
+the diagonal towards the smaller one. For a graded matrix which is tiny at
+the top, the downward bulge underflows and the iteration stalls
+*/
+
 static void
 qrstep (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matrix * C, gsl_matrix * D,
-        const size_t es)
+        const size_t es, const int up)
 {
   const size_t n = d->size;
   double y, z;
@@ -567,6 +759,10 @@ qrstep (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matr
   double cu[SVD_ROT_CHUNK], su[SVD_ROT_CHUNK], cv[SVD_ROT_CHUNK], sv[SVD_ROT_CHUNK];
   size_t k0 = 0;   /* first rotation of the current chunk */
   size_t i, k;
+
+/* elements of the (flipped, for up = 1) bidiagonal matrix */
+#define QR_D(k) (up ? n - 1 - (k) : (k))
+#define QR_F(k) (up ? n - 2 - (k) : (k))
 
   if (n == 1)
     return;  /* shouldn't happen */
@@ -584,7 +780,7 @@ qrstep (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matr
   for (i = 0; i < n - 1; i++)
     {
       double d_i = gsl_vector_get (d, i);
-      
+
       if (d_i == 0.0)
         {
           chase_out_intermediate_zero (d, f, U, C, i, es);
@@ -597,37 +793,37 @@ qrstep (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matr
   {
     double d_nm1 = gsl_vector_get (d, n - 1);
 
-    if (d_nm1 == 0.0) 
+    if (d_nm1 == 0.0)
       {
         chase_out_trailing_zero (d, f, V, D, es);
         return;
       }
   }
 
-
   /* Apply QR reduction steps to the diagonal and offdiagonal */
 
   {
-    double d0 = gsl_vector_get (d, 0);
-    double f0 = gsl_vector_get (f, 0);
-    
-    double d1 = gsl_vector_get (d, 1);
-    
+    double d0 = gsl_vector_get (d, QR_D (0));
+    double f0 = gsl_vector_get (f, QR_F (0));
+    double d1 = gsl_vector_get (d, QR_D (1));
+
     {
-      double mu = trailing_eigenvalue (d, f);
-    
+      double mu = trailing_eigenvalue (gsl_vector_get (d, QR_D (n - 2)), gsl_vector_get (d, QR_D (n - 1)),
+                                       (n > 2) ? gsl_vector_get (f, QR_F (n - 3)) : 0.0,
+                                       gsl_vector_get (f, QR_F (n - 2)));
+
       y = d0 * d0 - mu;
       z = d0 * f0;
     }
-    
+
     /* Set up the recurrence for Givens rotations on a bidiagonal matrix */
-    
+
     ak = 0;
     bk = 0;
-    
+
     ap = d0;
     bp = f0;
-    
+
     aq = d1;
   }
 
@@ -636,13 +832,19 @@ qrstep (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matr
       double c, s;
       gsl_linalg_givens (y, z, &c, &s);
 
-      /* Compute V <= V G */
-
-      svd_rot_rows (D, k, k + 1, c, s);
-
-      /* the rotation of columns k, k+1 of V is stored, and applied below */
-      cv[k - k0] = c;
-      sv[k - k0] = s;
+      /* rotation of the columns k, k+1 of B' */
+      if (up)
+        {
+          svd_rot_rows (C, n - 2 - k, n - 1 - k, c, -s);
+          cu[k - k0] = c;
+          su[k - k0] = -s;
+        }
+      else
+        {
+          svd_rot_rows (D, k, k + 1, c, s);
+          cv[k - k0] = c;
+          sv[k - k0] = s;
+        }
 
       /* compute B <= B G */
 
@@ -657,7 +859,7 @@ qrstep (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matr
 
         if (k > 0)
           {
-            gsl_vector_set (f, k - 1, bk1);
+            gsl_vector_set (f, QR_F (k - 1), bk1);
           }
 
         ak = ap1;
@@ -668,7 +870,7 @@ qrstep (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matr
 
         if (k < n - 2)
           {
-            bp = gsl_vector_get (f, k + 1);
+            bp = gsl_vector_get (f, QR_F (k + 1));
           }
         else
           {
@@ -681,19 +883,34 @@ qrstep (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matr
 
       gsl_linalg_givens (y, z, &c, &s);
 
-      /* Compute U <= U G */
+      /* rotation of the rows k, k+1 of B' */
+      if (up)
+        {
+          svd_rot_rows (D, n - 2 - k, n - 1 - k, c, -s);
+          cv[k - k0] = c;
+          sv[k - k0] = -s;
+        }
+      else
+        {
+          svd_rot_rows (C, k, k + 1, c, s);
+          cu[k - k0] = c;
+          su[k - k0] = s;
+        }
 
-      svd_rot_rows (C, k, k + 1, c, s);
-
-      /* the rotation of columns k, k+1 of U is stored */
-      cu[k - k0] = c;
-      su[k - k0] = s;
-
-      /* apply the stored rotations of columns k0, ..., k+1 to V and U */
+      /* apply the stored rotations of the columns of U and V */
       if (k - k0 + 1 == SVD_ROT_CHUNK || k == n - 2)
         {
-          svd_rot_cols (V, es, k0, k - k0 + 1, cv, sv);
-          svd_rot_cols (U, es, k0, k - k0 + 1, cu, su);
+          if (up)
+            {
+              svd_rot_cols_rev (V, es, n - 1 - k0, k - k0 + 1, cv, sv);
+              svd_rot_cols_rev (U, es, n - 1 - k0, k - k0 + 1, cu, su);
+            }
+          else
+            {
+              svd_rot_cols (V, es, k0, k - k0 + 1, cv, sv);
+              svd_rot_cols (U, es, k0, k - k0 + 1, cu, su);
+            }
+
           k0 = k + 1;
         }
 
@@ -707,7 +924,7 @@ qrstep (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matr
         double ap1 = s * bk + c * ap;
         double bp1 = c * bp;
 
-        gsl_vector_set (d, k, ak1);
+        gsl_vector_set (d, QR_D (k), ak1);
 
         ak = ak1;
         bk = bk1;
@@ -718,7 +935,7 @@ qrstep (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matr
 
         if (k < n - 2)
           {
-            aq = gsl_vector_get (d, k + 2);
+            aq = gsl_vector_get (d, QR_D (k + 2));
           }
         else
           {
@@ -730,8 +947,11 @@ qrstep (gsl_vector * d, gsl_vector * f, gsl_matrix * U, gsl_matrix * V, gsl_matr
       }
     }
 
-  gsl_vector_set (f, n - 2, bk);
-  gsl_vector_set (d, n - 1, ap);
+  gsl_vector_set (f, QR_F (n - 2), bk);
+  gsl_vector_set (d, QR_D (n - 1), ap);
+
+#undef QR_D
+#undef QR_F
 }
 
 /*
@@ -888,7 +1108,14 @@ svd_bidiag_iterate (gsl_vector * S, gsl_vector * f, gsl_matrix * U, gsl_matrix *
             Db = &D_block.matrix;
           }
 
-        qrstep (&S_block.vector, &f_block.vector, Ub, Vb, Cb, Db, es);
+        /* chase the bulge from the larger end of the diagonal (LAPACK DBDSQR) */
+        {
+          const int up = fabs (gsl_vector_get (&S_block.vector, 0)) <
+                         fabs (gsl_vector_get (&S_block.vector, n_block - 1));
+
+          qrstep (&S_block.vector, &f_block.vector, Ub, Vb, Cb, Db, es, up);
+        }
+
         /* remove any small off-diagonal elements */
 
         chop_small_elements (&S_block.vector, &f_block.vector);

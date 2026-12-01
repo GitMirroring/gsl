@@ -775,9 +775,9 @@ gsl_linalg_QRPT_rank (const gsl_matrix * QR, const double tol)
       if (absmax == 0.0)
         return 0; /* R = 0 */
 
-      ee = (int) (log(absmax) / M_LN2); /* can't use log2 since its not ANSI */
-
-      eps = 20.0 * (M + N) * pow(2.0, (double) ee) * GSL_DBL_EPSILON;
+      /* eps(absmax) = 2^floor(log2(absmax)) * DBL_EPSILON */
+      frexp(absmax, &ee);
+      eps = 20.0 * (M + N) * ldexp(GSL_DBL_EPSILON, ee - 1);
     }
   else
     eps = tol;

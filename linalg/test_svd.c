@@ -309,6 +309,23 @@ test_SV_decomp_wide(gsl_rng * r)
         }
     }
 
+  /*
+   * larger matrices: the error estimates of the one-sided Jacobi method
+   * once grew with every rotation, so that for N >= 100 columns were
+   * skipped as noise and a wrong SVD was returned with GSL_SUCCESS
+   */
+  for (M = 110; M <= 130; M += 20)
+    {
+      gsl_matrix * A = gsl_matrix_alloc(M, 150);
+
+      create_random_matrix(A, r);
+
+      for (method = 0; method < 3; ++method)
+        s += test_SV_decomp_wide_eps(A, method, 1.0e3 * 150 * GSL_DBL_EPSILON, names[method]);
+
+      gsl_matrix_free(A);
+    }
+
   return s;
 }
 
@@ -543,7 +560,8 @@ static int
 test_SV_scaling(gsl_rng * r)
 {
   int s = 0;
-  const double scales[] = { 1.0e-290, 1.0e-150, 1.0e-100, 1.0e-70, 1.0e70, 1.0e80, 1.0e100, 1.0e150, 1.0e290 };
+  const double scales[] = { 1.0e-305, 1.0e-290, 1.0e-150, 1.0e-100, 1.0e-70, 1.0e70, 1.0e80, 1.0e100, 1.0e150,
+                            1.0e290, 1.0e306, 1.5e307 };
   const size_t nscale = sizeof(scales) / sizeof(scales[0]);
   const size_t M = 12, N = 8;
   gsl_matrix * A0 = gsl_matrix_alloc(M, N);
@@ -1260,6 +1278,175 @@ test_bidiagc_decomp(gsl_rng * r)
 
       gsl_matrix_complex_free(A);
     }
+
+  return s;
+}
+
+/*
+ * graded bidiagonal matrices, d_i = f_i = 10^(-g (n-1-i)): tiny at the top
+ * (the QR step must chase the bulge upwards, or it underflows and the
+ * iteration stalls with GSL_EMAXITER) and the flipped matrix, tiny at the
+ * bottom; real, and complex with a phase on each element
+ */
+static int
+test_SV_graded(void)
+{
+  int s = 0;
+  const double gs[] = { 4.0, 6.0, 8.0 };
+  size_t n, k, i, j;
+  int flip;
+
+  for (n = 20; n <= 40; n += 20)
+    {
+      for (k = 0; k < sizeof(gs) / sizeof(gs[0]); ++k)
+        {
+          for (flip = 0; flip < 2; ++flip)
+            {
+              gsl_matrix * A = gsl_matrix_calloc(n, n);
+              gsl_matrix_complex * Ac = gsl_matrix_complex_calloc(n, n);
+              char desc[64];
+
+              for (i = 0; i < n; ++i)
+                {
+                  const double e = pow(10.0, -gs[k] * (n - 1.0 - i) / (n / 20.0));
+
+                  for (j = i; j <= GSL_MIN(i + 1, n - 1); ++j)
+                    {
+                      const size_t p = flip ? n - 1 - j : i;
+                      const size_t q = flip ? n - 1 - i : j;
+
+                      gsl_matrix_set(A, p, q, e);
+                      gsl_matrix_complex_set(Ac, p, q, gsl_complex_polar(e, 0.3 + i + 2.0 * j));
+                    }
+                }
+
+              sprintf(desc, "graded %s n=%lu g=%g", flip ? "tiny bottom" : "tiny top", (unsigned long) n, gs[k]);
+
+              s += test_SV_decomp2_eps(A, 32, 1.0e2 * n * GSL_DBL_EPSILON, desc);
+              s += test_SVc_decomp_eps(Ac, 32, 1.0e2 * n * GSL_DBL_EPSILON, desc);
+
+              gsl_matrix_free(A);
+              gsl_matrix_complex_free(Ac);
+            }
+        }
+    }
+
+  return s;
+}
+
+/*
+ * rank deficient matrices scaled to tiny, subnormal and huge elements: the
+ * drivers scale A by a power of 2, so that U and V are orthonormal to
+ * working precision (without the scaling, the bidiagonalization lost
+ * orthogonality below about 1e-300 and the iteration failed for
+ * subnormal elements)
+ */
+static int
+test_SV_rank_scaled(gsl_rng * r)
+{
+  int s = 0;
+  const double scales[] = { 1.0e-305, 1.0e-310, 1.0e305 };
+  const size_t M = 10, N = 8, rank = 5;
+  gsl_matrix * B = gsl_matrix_alloc(M, rank);
+  gsl_matrix * C = gsl_matrix_alloc(rank, N);
+  gsl_matrix * A0 = gsl_matrix_alloc(M, N);
+  gsl_matrix * A = gsl_matrix_alloc(M, N);
+  gsl_matrix * V = gsl_matrix_alloc(N, N);
+  gsl_matrix * W = gsl_matrix_alloc(N, N);
+  gsl_matrix * work = gsl_matrix_alloc(3, 2 * M + 4 * N);
+  gsl_matrix_complex * Ac = gsl_matrix_complex_alloc(M, N);
+  gsl_matrix_complex * Vc = gsl_matrix_complex_alloc(N, N);
+  gsl_matrix_complex * Wc = gsl_matrix_complex_alloc(N, N);
+  gsl_matrix_complex * workc = gsl_matrix_complex_alloc(3, 2 * M + 4 * N);
+  gsl_vector * S = gsl_vector_alloc(N);
+  gsl_vector * S0 = gsl_vector_alloc(N);
+  size_t k, i, j;
+
+  create_random_matrix(B, r);
+  create_random_matrix(C, r);
+  gsl_blas_dgemm(CblasNoTrans, CblasNoTrans, 1.0, B, C, 0.0, A0);
+
+  gsl_matrix_memcpy(A, A0);
+  s += gsl_linalg_SV_decomp2(A, V, S0, work);
+
+  for (k = 0; k < sizeof(scales) / sizeof(scales[0]); ++k)
+    {
+      /* the subnormal case has about 9 significant digits */
+      const double eps = (scales[k] < GSL_DBL_MIN) ? 1.0e-8 : 1.0e3 * GSL_DBL_EPSILON;
+      double eu = 0.0, ev = 0.0, euc = 0.0, evc = 0.0;
+      int status;
+
+      gsl_matrix_memcpy(A, A0);
+      gsl_matrix_scale(A, scales[k]);
+
+      for (i = 0; i < M; ++i)
+        for (j = 0; j < N; ++j)
+          gsl_matrix_complex_set(Ac, i, j, gsl_complex_polar(gsl_matrix_get(A, i, j), 0.1 * (i + 3.0 * j)));
+
+      /* real: U^T U = I on the range (the first rank columns), V^T V = I, S = scale * S0 */
+      status = gsl_linalg_SV_decomp2(A, V, S, work);
+      gsl_test(status, "SV_decomp2 rank deficient scale %g: status", scales[k]);
+      s += status;
+
+      {
+        gsl_matrix_view U1 = gsl_matrix_submatrix(A, 0, 0, M, rank);
+        gsl_matrix_view W1 = gsl_matrix_submatrix(W, 0, 0, rank, rank);
+
+        gsl_blas_dgemm(CblasTrans, CblasNoTrans, 1.0, &U1.matrix, &U1.matrix, 0.0, &W1.matrix);
+        for (i = 0; i < rank; ++i)
+          for (j = 0; j < rank; ++j)
+            eu = GSL_MAX(eu, fabs(gsl_matrix_get(W, i, j) - (i == j)));
+
+        gsl_blas_dgemm(CblasTrans, CblasNoTrans, 1.0, V, V, 0.0, W);
+        for (i = 0; i < N; ++i)
+          for (j = 0; j < N; ++j)
+            ev = GSL_MAX(ev, fabs(gsl_matrix_get(W, i, j) - (i == j)));
+      }
+
+      gsl_test(!(eu < eps && ev < eps), "SV_decomp2 rank deficient scale %g: |U^T U - I| = %g, |V^T V - I| = %g",
+               scales[k], eu, ev);
+
+      for (i = 0; i < rank; ++i)
+        gsl_test_abs(gsl_vector_get(S, i) / scales[k], gsl_vector_get(S0, i), eps * gsl_vector_get(S0, 0),
+                     "SV_decomp2 rank deficient scale %g: S(%lu)", scales[k], (unsigned long) i);
+
+      /* complex */
+      status = gsl_linalg_complex_SV_decomp(Ac, Vc, S, workc);
+      gsl_test(status, "complex SV_decomp rank deficient scale %g: status", scales[k]);
+      s += status;
+
+      {
+        gsl_matrix_complex_view U1 = gsl_matrix_complex_submatrix(Ac, 0, 0, M, rank);
+        gsl_matrix_complex_view W1 = gsl_matrix_complex_submatrix(Wc, 0, 0, rank, rank);
+
+        gsl_blas_zgemm(CblasConjTrans, CblasNoTrans, GSL_COMPLEX_ONE, &U1.matrix, &U1.matrix, GSL_COMPLEX_ZERO, &W1.matrix);
+        for (i = 0; i < rank; ++i)
+          for (j = 0; j < rank; ++j)
+            euc = GSL_MAX(euc, gsl_complex_abs(gsl_complex_sub_real(gsl_matrix_complex_get(Wc, i, j), (double) (i == j))));
+
+        gsl_blas_zgemm(CblasConjTrans, CblasNoTrans, GSL_COMPLEX_ONE, Vc, Vc, GSL_COMPLEX_ZERO, Wc);
+        for (i = 0; i < N; ++i)
+          for (j = 0; j < N; ++j)
+            evc = GSL_MAX(evc, gsl_complex_abs(gsl_complex_sub_real(gsl_matrix_complex_get(Wc, i, j), (double) (i == j))));
+      }
+
+      gsl_test(!(euc < eps && evc < eps), "complex SV_decomp rank deficient scale %g: |U^H U - I| = %g, |V^H V - I| = %g",
+               scales[k], euc, evc);
+    }
+
+  gsl_matrix_free(B);
+  gsl_matrix_free(C);
+  gsl_matrix_free(A0);
+  gsl_matrix_free(A);
+  gsl_matrix_free(V);
+  gsl_matrix_free(W);
+  gsl_matrix_free(work);
+  gsl_matrix_complex_free(Ac);
+  gsl_matrix_complex_free(Vc);
+  gsl_matrix_complex_free(Wc);
+  gsl_matrix_complex_free(workc);
+  gsl_vector_free(S);
+  gsl_vector_free(S0);
 
   return s;
 }

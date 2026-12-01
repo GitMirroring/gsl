@@ -462,6 +462,10 @@ gsl_linalg_COD_matZ(const gsl_matrix * QRZT, const gsl_vector * tau_Z, const siz
     {
       GSL_ERROR("workspace must be length M", GSL_EBADLEN);
     }
+  else if (rank > GSL_MIN (QRZT->size1, QRZT->size2))
+    {
+      GSL_ERROR("rank must be <= MIN(M,N)", GSL_EBADLEN);
+    }
   else
     {
       /* if rank == N, then Z = I and there is nothing to do */

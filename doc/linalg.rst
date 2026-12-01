@@ -1568,7 +1568,18 @@ solution of an underdetermined system.
    transpose of :data:`V`.  A workspace of length :data:`N` is required in
    :data:`work`.
 
-   This routine uses the Golub-Reinsch SVD algorithm.  
+   This routine uses the Golub-Reinsch SVD algorithm. The bulge of each QR
+   step is chased from the larger end of the bidiagonal matrix towards the
+   smaller one, as in |lapack|, so that graded matrices converge.
+
+   The SVD functions of this section scale :data:`A` by a power of 2 when its
+   largest element is very large or very small (outside the range
+   :math:`\sqrt{\epsilon_{min}}/\epsilon` to its reciprocal, with
+   :math:`\epsilon_{min}` the smallest normalized number), so that the
+   singular vectors are accurate and the singular values do not overflow
+   prematurely. If :data:`A` contains NaN or infinite elements, the results
+   contain NaNs (no error is returned). If the QR iteration does not converge, they return
+   :macro:`GSL_EMAXITER`, and the contents of the outputs are then undefined.
 
 .. function:: int gsl_linalg_SV_decomp2 (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_matrix * work)
 
