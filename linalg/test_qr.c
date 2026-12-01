@@ -1070,3 +1070,371 @@ test_QR_UD_lssolve(gsl_rng * r)
 
   return s;
 }
+
+/*
+ * blocked factorizations: T is nb-by-N with nb < N. The results are
+ * compared with the recursive factorizations (nb = N), which the tests
+ * above check by reconstructing the input. The triangular inputs get
+ * random values in their zero part (strict lower triangle), which must
+ * not be referenced
+ */
+
+static void
+fill_strict_lower(gsl_matrix * m, const size_t row0, gsl_rng * r)
+{
+  /* m(row0+i, j) for j < i, i.e. below the diagonal of the triangle starting at row row0 */
+  size_t i, j;
+
+  for (i = 0; row0 + i < m->size1; ++i)
+    for (j = 0; j < i && j < m->size2; ++j)
+      gsl_matrix_set(m, row0 + i, j, gsl_rng_uniform(r) - 0.5);
+}
+
+static int
+test_QR_decomp_r_blocked_eps(const gsl_matrix * A, const size_t nb, const double eps, const char * desc)
+{
+  int s = 0;
+  const size_t M = A->size1;
+  const size_t N = A->size2;
+  const size_t K = 3;
+  gsl_matrix * QR1 = gsl_matrix_alloc(M, N);
+  gsl_matrix * QR2 = gsl_matrix_alloc(M, N);
+  gsl_matrix * T1 = gsl_matrix_alloc(N, N);
+  gsl_matrix * T2 = gsl_matrix_alloc(nb, N);
+  gsl_matrix * Q1 = gsl_matrix_alloc(M, M);
+  gsl_matrix * Q2 = gsl_matrix_alloc(M, M);
+  gsl_matrix * R = gsl_matrix_alloc(N, N);
+  gsl_matrix * B = gsl_matrix_alloc(M, K);
+  gsl_matrix * X1 = gsl_matrix_alloc(M, K);
+  gsl_matrix * X2 = gsl_matrix_alloc(M, K);
+  gsl_matrix * W = gsl_matrix_alloc(N, K);
+  gsl_vector * b = gsl_vector_alloc(M);
+  gsl_vector * x1 = gsl_vector_alloc(M);
+  gsl_vector * x2 = gsl_vector_alloc(M);
+  gsl_vector * work = gsl_vector_alloc(N);
+  size_t i, j;
+
+  for (i = 0; i < M; ++i)
+    {
+      gsl_vector_set(b, i, 1.0 + 0.5 * sin(1.0 + i));
+      for (j = 0; j < K; ++j)
+        gsl_matrix_set(B, i, j, cos(1.0 + i + j));
+    }
+
+  gsl_matrix_memcpy(QR1, A);
+  gsl_matrix_memcpy(QR2, A);
+  s += gsl_linalg_QR_decomp_r(QR1, T1);
+  s += gsl_linalg_QR_decomp_r(QR2, T2);
+  s += test_matrix_normwise(QR2, QR1, eps, desc, " QR");
+
+  s += gsl_linalg_QR_lssolve_r(QR1, T1, b, x1, work);
+  s += gsl_linalg_QR_lssolve_r(QR2, T2, b, x2, work);
+  s += test_solution_normwise(x2, x1, eps, desc, " lssolve_r");
+
+  gsl_vector_memcpy(x1, b);
+  gsl_vector_memcpy(x2, b);
+  s += gsl_linalg_QR_QTvec_r(QR1, T1, x1, work);
+  s += gsl_linalg_QR_QTvec_r(QR2, T2, x2, work);
+  s += test_solution_normwise(x2, x1, eps, desc, " QTvec_r");
+
+  gsl_matrix_memcpy(X1, B);
+  gsl_matrix_memcpy(X2, B);
+  s += gsl_linalg_QR_QTmat_r(QR1, T1, X1, W);
+  s += gsl_linalg_QR_QTmat_r(QR2, T2, X2, W);
+  s += test_matrix_normwise(X2, X1, eps, desc, " QTmat_r");
+
+  s += gsl_linalg_QR_lssolvem_r(QR1, T1, B, X1, W);
+  s += gsl_linalg_QR_lssolvem_r(QR2, T2, B, X2, W);
+  s += test_matrix_normwise(X2, X1, eps, desc, " lssolvem_r");
+
+  s += gsl_linalg_QR_unpack_r(QR1, T1, Q1, R);
+  s += gsl_linalg_QR_unpack_r(QR2, T2, Q2, R);
+  s += test_matrix_normwise(Q2, Q1, eps, desc, " unpack_r Q");
+
+  if (M == N)
+    {
+      s += gsl_linalg_QR_solve_r(QR1, T1, b, x1);
+      s += gsl_linalg_QR_solve_r(QR2, T2, b, x2);
+      s += test_solution_normwise(x2, x1, eps, desc, " solve_r");
+    }
+
+  gsl_matrix_free(QR1);
+  gsl_matrix_free(QR2);
+  gsl_matrix_free(T1);
+  gsl_matrix_free(T2);
+  gsl_matrix_free(Q1);
+  gsl_matrix_free(Q2);
+  gsl_matrix_free(R);
+  gsl_matrix_free(B);
+  gsl_matrix_free(X1);
+  gsl_matrix_free(X2);
+  gsl_matrix_free(W);
+  gsl_vector_free(b);
+  gsl_vector_free(x1);
+  gsl_vector_free(x2);
+  gsl_vector_free(work);
+
+  return s;
+}
+
+static int
+test_QR_decomp_r_blocked(gsl_rng * r)
+{
+  int s = 0;
+  const size_t nbs[] = { 1, 2, 3, 7 };
+  size_t M, N, k;
+
+  for (M = 1; M <= 30; ++M)
+    {
+      for (N = 2; N <= M; ++N)
+        {
+          gsl_matrix * A = gsl_matrix_alloc(M, N);
+
+          create_random_matrix(A, r);
+
+          for (k = 0; k < sizeof(nbs) / sizeof(nbs[0]) && nbs[k] < N; ++k)
+            s += test_QR_decomp_r_blocked_eps(A, nbs[k], 1.0e6 * M * GSL_DBL_EPSILON, "QR_decomp_r blocked random");
+
+          gsl_matrix_free(A);
+        }
+    }
+
+  return s;
+}
+
+static int
+test_QR_UR_blocked_eps(const gsl_matrix * S, const gsl_matrix * A, const size_t nb,
+                       const double eps, const char * desc, gsl_rng * r)
+{
+  int s = 0;
+  const size_t M = A->size1;
+  const size_t N = A->size2;
+  gsl_matrix * R1 = gsl_matrix_calloc(N, N);
+  gsl_matrix * R2 = gsl_matrix_alloc(N, N);
+  gsl_matrix * Y1 = gsl_matrix_alloc(M, N);
+  gsl_matrix * Y2 = gsl_matrix_alloc(M, N);
+  gsl_matrix * T1 = gsl_matrix_alloc(N, N);
+  gsl_matrix * T2 = gsl_matrix_alloc(nb, N);
+  gsl_vector * b = gsl_vector_alloc(M + N);
+  gsl_vector * x1 = gsl_vector_alloc(M + N);
+  gsl_vector * x2 = gsl_vector_alloc(M + N);
+  gsl_vector * work = gsl_vector_alloc(N);
+  size_t i;
+
+  for (i = 0; i < M + N; ++i)
+    gsl_vector_set(b, i, 1.0 + 0.5 * sin(1.0 + i));
+
+  /* reference: recursive, zero strict lower triangle of S */
+  gsl_matrix_tricpy(CblasUpper, CblasNonUnit, R1, S);
+  gsl_matrix_memcpy(Y1, A);
+  s += gsl_linalg_QR_UR_decomp(R1, Y1, T1);
+  s += gsl_linalg_QR_UR_lssolve(R1, Y1, T1, b, x1, work);
+
+  /* blocked, random values below the diagonal of S */
+  gsl_matrix_memcpy(R2, R1);
+  gsl_matrix_tricpy(CblasUpper, CblasNonUnit, R2, S);
+  fill_strict_lower(R2, 0, r);
+  gsl_matrix_memcpy(Y2, A);
+  s += gsl_linalg_QR_UR_decomp(R2, Y2, T2);
+  s += test_matrix_normwise_upper(R2, R1, eps, desc, " R");
+  s += test_matrix_normwise(Y2, Y1, eps, desc, " Y");
+
+  s += gsl_linalg_QR_UR_lssolve(R2, Y2, T2, b, x2, work);
+  s += test_solution_normwise(x2, x1, eps, desc, " lssolve");
+
+  gsl_matrix_free(R1);
+  gsl_matrix_free(R2);
+  gsl_matrix_free(Y1);
+  gsl_matrix_free(Y2);
+  gsl_matrix_free(T1);
+  gsl_matrix_free(T2);
+  gsl_vector_free(b);
+  gsl_vector_free(x1);
+  gsl_vector_free(x2);
+  gsl_vector_free(work);
+
+  return s;
+}
+
+static int
+test_QR_UZ_blocked_eps(const gsl_matrix * S, const gsl_matrix * A, const size_t nb,
+                       const double eps, const char * desc, gsl_rng * r)
+{
+  /* A is M-by-N upper trapezoidal (zero below the diagonal of its last N rows); M = N: QR_UU */
+  int s = 0;
+  const size_t M = A->size1;
+  const size_t N = A->size2;
+  gsl_matrix * R1 = gsl_matrix_calloc(N, N);
+  gsl_matrix * R2 = gsl_matrix_alloc(N, N);
+  gsl_matrix * Y1 = gsl_matrix_alloc(M, N);
+  gsl_matrix * Y2 = gsl_matrix_alloc(M, N);
+  gsl_matrix * T1 = gsl_matrix_alloc(N, N);
+  gsl_matrix * T2 = gsl_matrix_alloc(nb, N);
+
+  /* reference: recursive, zero strict lower triangles */
+  gsl_matrix_tricpy(CblasUpper, CblasNonUnit, R1, S);
+  gsl_matrix_memcpy(Y1, A);
+  if (M == N)
+    s += gsl_linalg_QR_UU_decomp(R1, Y1, T1);
+  else
+    s += gsl_linalg_QR_UZ_decomp(R1, Y1, T1);
+
+  /* blocked, random values in the zero parts */
+  gsl_matrix_memcpy(R2, R1);
+  gsl_matrix_tricpy(CblasUpper, CblasNonUnit, R2, S);
+  fill_strict_lower(R2, 0, r);
+  gsl_matrix_memcpy(Y2, A);
+  fill_strict_lower(Y2, M - N, r);
+  if (M == N)
+    s += gsl_linalg_QR_UU_decomp(R2, Y2, T2);
+  else
+    s += gsl_linalg_QR_UZ_decomp(R2, Y2, T2);
+
+  s += test_matrix_normwise_upper(R2, R1, eps, desc, " R");
+
+  {
+    gsl_matrix_view Y1d = gsl_matrix_submatrix(Y1, 0, 0, M - N + 1, N);
+    gsl_matrix_view Y2d = gsl_matrix_submatrix(Y2, 0, 0, M - N + 1, N);
+    gsl_matrix_view Y1t = gsl_matrix_submatrix(Y1, M - N, 0, N, N);
+    gsl_matrix_view Y2t = gsl_matrix_submatrix(Y2, M - N, 0, N, N);
+
+    s += test_matrix_normwise(&Y2d.matrix, &Y1d.matrix, eps, desc, " Y dense rows");
+    s += test_matrix_normwise_upper(&Y2t.matrix, &Y1t.matrix, eps, desc, " Y triangle");
+  }
+
+  if (M == N)
+    {
+      gsl_vector * b = gsl_vector_alloc(2 * N);
+      gsl_vector * x1 = gsl_vector_alloc(2 * N);
+      gsl_vector * x2 = gsl_vector_alloc(2 * N);
+      gsl_vector * work = gsl_vector_alloc(N);
+      size_t i;
+
+      for (i = 0; i < 2 * N; ++i)
+        gsl_vector_set(b, i, 1.0 + 0.5 * sin(1.0 + i));
+
+      s += gsl_linalg_QR_UU_lssolve(R1, Y1, T1, b, x1, work);
+      s += gsl_linalg_QR_UU_lssolve(R2, Y2, T2, b, x2, work);
+      s += test_solution_normwise(x2, x1, eps, desc, " lssolve");
+
+      gsl_vector_free(b);
+      gsl_vector_free(x1);
+      gsl_vector_free(x2);
+      gsl_vector_free(work);
+    }
+
+  gsl_matrix_free(R1);
+  gsl_matrix_free(R2);
+  gsl_matrix_free(Y1);
+  gsl_matrix_free(Y2);
+  gsl_matrix_free(T1);
+  gsl_matrix_free(T2);
+
+  return s;
+}
+
+static int
+test_QR_UD_blocked_eps(const gsl_matrix * U, const gsl_vector * D, const size_t nb,
+                       const double eps, const char * desc, gsl_rng * r)
+{
+  int s = 0;
+  const size_t N = U->size1;
+  gsl_matrix * R1 = gsl_matrix_calloc(N, N);
+  gsl_matrix * R2 = gsl_matrix_alloc(N, N);
+  gsl_matrix * Y1 = gsl_matrix_calloc(N, N);
+  gsl_matrix * Y2 = gsl_matrix_alloc(N, N);
+  gsl_matrix * T1 = gsl_matrix_alloc(N, N);
+  gsl_matrix * T2 = gsl_matrix_alloc(nb, N);
+  gsl_vector * b = gsl_vector_alloc(2 * N);
+  gsl_vector * x1 = gsl_vector_alloc(2 * N);
+  gsl_vector * x2 = gsl_vector_alloc(2 * N);
+  gsl_vector * work = gsl_vector_alloc(N);
+  size_t i;
+
+  for (i = 0; i < 2 * N; ++i)
+    gsl_vector_set(b, i, 1.0 + 0.5 * sin(1.0 + i));
+
+  gsl_matrix_tricpy(CblasUpper, CblasNonUnit, R1, U);
+  s += gsl_linalg_QR_UD_decomp(R1, D, Y1, T1);
+  s += gsl_linalg_QR_UD_lssolve(R1, Y1, T1, b, x1, work);
+
+  /* blocked: random values below the diagonal of U and in all of Y on input */
+  gsl_matrix_memcpy(R2, R1);
+  gsl_matrix_tricpy(CblasUpper, CblasNonUnit, R2, U);
+  fill_strict_lower(R2, 0, r);
+  create_random_matrix(Y2, r);
+  s += gsl_linalg_QR_UD_decomp(R2, D, Y2, T2);
+  s += test_matrix_normwise_upper(R2, R1, eps, desc, " R");
+  s += test_matrix_normwise_upper(Y2, Y1, eps, desc, " Y");
+
+  s += gsl_linalg_QR_UD_lssolve(R2, Y2, T2, b, x2, work);
+  s += test_solution_normwise(x2, x1, eps, desc, " lssolve");
+
+  gsl_matrix_free(R1);
+  gsl_matrix_free(R2);
+  gsl_matrix_free(Y1);
+  gsl_matrix_free(Y2);
+  gsl_matrix_free(T1);
+  gsl_matrix_free(T2);
+  gsl_vector_free(b);
+  gsl_vector_free(x1);
+  gsl_vector_free(x2);
+  gsl_vector_free(work);
+
+  return s;
+}
+
+static int
+test_QR_U_blocked(gsl_rng * r)
+{
+  int s = 0;
+  const size_t nbs[] = { 1, 2, 3, 7 };
+  size_t M, N, k;
+
+  for (N = 2; N <= 25; ++N)
+    {
+      gsl_matrix * S = gsl_matrix_alloc(N, N);
+      gsl_vector * D = gsl_vector_alloc(N);
+      size_t i;
+
+      create_random_matrix(S, r);
+      for (i = 0; i < N; ++i)
+        gsl_vector_set(D, i, 0.5 + gsl_rng_uniform(r));
+
+      for (M = N; M <= N + 9; M += 3)
+        {
+          gsl_matrix * A = gsl_matrix_alloc(M, N);
+
+          create_random_matrix(A, r);
+
+          for (k = 0; k < sizeof(nbs) / sizeof(nbs[0]) && nbs[k] < N; ++k)
+            {
+              s += test_QR_UR_blocked_eps(S, A, nbs[k], 1.0e6 * M * GSL_DBL_EPSILON, "QR_UR blocked random", r);
+
+              /* A as upper trapezoidal: zero below the diagonal of its last N rows */
+              {
+                gsl_matrix * Z = gsl_matrix_alloc(M, N);
+                gsl_matrix_view Zt = gsl_matrix_submatrix(Z, M - N, 0, N, N);
+                gsl_matrix_view At = gsl_matrix_submatrix(A, M - N, 0, N, N);
+
+                gsl_matrix_memcpy(Z, A);
+                gsl_matrix_set_zero(&Zt.matrix);
+                gsl_matrix_tricpy(CblasUpper, CblasNonUnit, &Zt.matrix, &At.matrix);
+                s += test_QR_UZ_blocked_eps(S, Z, nbs[k], 1.0e6 * M * GSL_DBL_EPSILON,
+                                            M == N ? "QR_UU blocked random" : "QR_UZ blocked random", r);
+                gsl_matrix_free(Z);
+              }
+
+              if (M == N)
+                s += test_QR_UD_blocked_eps(S, D, nbs[k], 1.0e6 * N * GSL_DBL_EPSILON, "QR_UD blocked random", r);
+            }
+
+          gsl_matrix_free(A);
+        }
+
+      gsl_matrix_free(S);
+      gsl_vector_free(D);
+    }
+
+  return s;
+}

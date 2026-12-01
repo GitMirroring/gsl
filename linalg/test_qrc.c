@@ -562,3 +562,117 @@ test_QRc_lssolvem_r()
 
   return s;
 }
+
+/* blocked complex_QR_decomp_r (T nb-by-N, nb < N) against the recursive one (nb = N) */
+
+static int
+test_QRc_decomp_r_blocked_eps(const gsl_matrix_complex * A, const size_t nb, const double eps, const char * desc)
+{
+  int s = 0;
+  const size_t M = A->size1;
+  const size_t N = A->size2;
+  const size_t K = 2;
+  gsl_matrix_complex * QR1 = gsl_matrix_complex_alloc(M, N);
+  gsl_matrix_complex * QR2 = gsl_matrix_complex_alloc(M, N);
+  gsl_matrix_complex * T1 = gsl_matrix_complex_alloc(N, N);
+  gsl_matrix_complex * T2 = gsl_matrix_complex_alloc(nb, N);
+  gsl_matrix_complex * Q1 = gsl_matrix_complex_alloc(M, M);
+  gsl_matrix_complex * Q2 = gsl_matrix_complex_alloc(M, M);
+  gsl_matrix_complex * R = gsl_matrix_complex_alloc(N, N);
+  gsl_matrix_complex * B = gsl_matrix_complex_alloc(M, K);
+  gsl_matrix_complex * X1 = gsl_matrix_complex_alloc(M, K);
+  gsl_matrix_complex * X2 = gsl_matrix_complex_alloc(M, K);
+  gsl_matrix_complex * W = gsl_matrix_complex_alloc(N, K);
+  gsl_vector_complex * b = gsl_vector_complex_alloc(M);
+  gsl_vector_complex * x1 = gsl_vector_complex_alloc(M);
+  gsl_vector_complex * x2 = gsl_vector_complex_alloc(M);
+  gsl_vector_complex * work = gsl_vector_complex_alloc(N);
+  size_t i, j;
+
+  for (i = 0; i < M; ++i)
+    {
+      gsl_vector_complex_set(b, i, gsl_complex_rect(1.0 + 0.5 * sin(1.0 + i), cos(2.0 + i)));
+      for (j = 0; j < K; ++j)
+        gsl_matrix_complex_set(B, i, j, gsl_complex_rect(cos(1.0 + i + j), sin(3.0 + i - j)));
+    }
+
+  gsl_matrix_complex_memcpy(QR1, A);
+  gsl_matrix_complex_memcpy(QR2, A);
+  s += gsl_linalg_complex_QR_decomp_r(QR1, T1);
+  s += gsl_linalg_complex_QR_decomp_r(QR2, T2);
+  s += test_matrix_normwise_complex(QR2, QR1, eps, desc, " QR");
+
+  s += gsl_linalg_complex_QR_lssolve_r(QR1, T1, b, x1, work);
+  s += gsl_linalg_complex_QR_lssolve_r(QR2, T2, b, x2, work);
+  s += test_solution_normwise_complex(x2, x1, eps, desc, " lssolve_r");
+
+  gsl_vector_complex_memcpy(x1, b);
+  gsl_vector_complex_memcpy(x2, b);
+  s += gsl_linalg_complex_QR_QHvec_r(QR1, T1, x1, work);
+  s += gsl_linalg_complex_QR_QHvec_r(QR2, T2, x2, work);
+  s += test_solution_normwise_complex(x2, x1, eps, desc, " QHvec_r");
+
+  gsl_matrix_complex_memcpy(X1, B);
+  gsl_matrix_complex_memcpy(X2, B);
+  s += gsl_linalg_complex_QR_QHmat_r(QR1, T1, X1, W);
+  s += gsl_linalg_complex_QR_QHmat_r(QR2, T2, X2, W);
+  s += test_matrix_normwise_complex(X2, X1, eps, desc, " QHmat_r");
+
+  s += gsl_linalg_complex_QR_lssolvem_r(QR1, T1, B, X1, W);
+  s += gsl_linalg_complex_QR_lssolvem_r(QR2, T2, B, X2, W);
+  s += test_matrix_normwise_complex(X2, X1, eps, desc, " lssolvem_r");
+
+  s += gsl_linalg_complex_QR_unpack_r(QR1, T1, Q1, R);
+  s += gsl_linalg_complex_QR_unpack_r(QR2, T2, Q2, R);
+  s += test_matrix_normwise_complex(Q2, Q1, eps, desc, " unpack_r Q");
+
+  if (M == N)
+    {
+      s += gsl_linalg_complex_QR_solve_r(QR1, T1, b, x1);
+      s += gsl_linalg_complex_QR_solve_r(QR2, T2, b, x2);
+      s += test_solution_normwise_complex(x2, x1, eps, desc, " solve_r");
+    }
+
+  gsl_matrix_complex_free(QR1);
+  gsl_matrix_complex_free(QR2);
+  gsl_matrix_complex_free(T1);
+  gsl_matrix_complex_free(T2);
+  gsl_matrix_complex_free(Q1);
+  gsl_matrix_complex_free(Q2);
+  gsl_matrix_complex_free(R);
+  gsl_matrix_complex_free(B);
+  gsl_matrix_complex_free(X1);
+  gsl_matrix_complex_free(X2);
+  gsl_matrix_complex_free(W);
+  gsl_vector_complex_free(b);
+  gsl_vector_complex_free(x1);
+  gsl_vector_complex_free(x2);
+  gsl_vector_complex_free(work);
+
+  return s;
+}
+
+static int
+test_QRc_decomp_r_blocked(gsl_rng * r)
+{
+  int s = 0;
+  const size_t nbs[] = { 1, 2, 3, 7 };
+  size_t M, N, k;
+
+  for (M = 1; M <= 20; ++M)
+    {
+      for (N = 2; N <= M; ++N)
+        {
+          gsl_matrix_complex * A = gsl_matrix_complex_alloc(M, N);
+
+          create_random_complex_matrix(A, r);
+
+          for (k = 0; k < sizeof(nbs) / sizeof(nbs[0]) && nbs[k] < N; ++k)
+            s += test_QRc_decomp_r_blocked_eps(A, nbs[k], 1.0e6 * M * GSL_DBL_EPSILON, "complex_QR_decomp_r blocked random");
+
+          gsl_matrix_complex_free(A);
+        }
+    }
+
+  return s;
+}

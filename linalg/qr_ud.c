@@ -35,6 +35,7 @@
 static int aux_QR_TRD_decomp (gsl_matrix * U, gsl_matrix * A, const gsl_vector * D, gsl_matrix * T);
 static double qrtd_householder_transform (double *v0, double *v1);
 static double qrtrd_householder_transform (double *v0, gsl_vector * v, double *d);
+static int qr_ud_blocked (gsl_matrix * U, const gsl_vector * D, gsl_matrix * Y, gsl_matrix * T);
 
 /*
 gsl_linalg_QR_UD_decomp()
@@ -49,13 +50,17 @@ Inputs: U - on input, upper triangular N-by-N matrix
             on output, R factor in upper triangle
         D - diagonal N-by-N matrix
         Y - (output) upper triangular N-by-N matrix (lower part of V)
-        T - (output) block reflector matrix, N-by-N
+        T - (output) block reflector matrix, nb-by-N with 1 <= nb <= N
 
 Notes:
 1) Based on the Elmroth/Gustavson algorithm, taking into account the
 sparse structure of the U,S matrices
 
-2) The Householder matrix V has the special form:
+2) With nb = N, T is the N-by-N upper triangular factor of the block
+reflector of all N columns; with nb < N the factorization is blocked, as
+described for gsl_linalg_QR_UR_decomp()
+
+3) The Householder matrix V has the special form:
 
       N
 V = [ I ] N
@@ -63,7 +68,7 @@ V = [ I ] N
 
 with Y upper triangular
 
-3) The orthogonal matrix is
+4) The orthogonal matrix is
 
 Q = I - V T V^T
 */
@@ -89,9 +94,13 @@ gsl_linalg_QR_UD_decomp (gsl_matrix * U, const gsl_vector * D, gsl_matrix * Y, g
     {
       GSL_ERROR ("Y matrix does not match dimensions of U", GSL_EBADLEN);
     }
-  else if (T->size1 != N || T->size2 != N)
+  else if (T->size1 > N || T->size2 != N)
     {
-      GSL_ERROR ("T matrix has wrong dimensions", GSL_EBADLEN);
+      GSL_ERROR ("T matrix must be nb-by-N with nb <= N", GSL_EBADLEN);
+    }
+  else if (T->size1 < N)
+    {
+      return qr_ud_blocked (U, D, Y, T);
     }
   else if (N == 1)
     {
@@ -205,6 +214,89 @@ gsl_linalg_QR_UD_decomp (gsl_matrix * U, const gsl_vector * D, gsl_matrix * Y, g
     }
 }
 
+/*
+qr_ud_blocked()
+  gsl_linalg_QR_UD_decomp() in panels of nb = T->size1 < N columns
+
+The bottom block starts as the diagonal D and fills in above the diagonal
+panel by panel, so the panel of columns j:j+b-1 involves rows 0:j+b-1 of Y:
+dense rows Y1d = Y(0:j-1,j:j+b-1) filled by earlier panels, above the
+diagonal block D(j:j+b-1). It is factored by gsl_linalg_QR_UD_decomp() for
+j = 0 and by aux_QR_TRD_decomp() otherwise, leaving the triangle Y1t in
+Y(j:j+b-1,j:j+b-1). Q_j^T is then applied to the remaining columns,
+
+  W = T_j^T (S12 + Y1d^T A2d),
+  S12 := S12 - W, A2d := A2d - Y1d W, A2t := -Y1t W,
+
+where A2d = Y(0:j-1,j+b:N-1), and A2t = Y(j:j+b-1,j+b:N-1) is zero before
+(D is diagonal), so it is assigned, not read. W is stored in the columns of
+T not yet used by later panels.
+*/
+
+static int
+qr_ud_blocked (gsl_matrix * U, const gsl_vector * D, gsl_matrix * Y, gsl_matrix * T)
+{
+  const size_t N = U->size1;
+  const size_t nb = T->size1;
+  size_t j;
+
+  for (j = 0; j < N; j += nb)
+    {
+      const size_t b = GSL_MIN (nb, N - j);
+      gsl_matrix_view S11 = gsl_matrix_submatrix(U, j, j, b, b);
+      gsl_matrix_view T11 = gsl_matrix_submatrix(T, 0, j, b, b);
+      gsl_vector_const_view Dj = gsl_vector_const_subvector(D, j, b);
+      int status;
+
+      if (j == 0)
+        {
+          gsl_matrix_view Y11 = gsl_matrix_submatrix(Y, 0, 0, b, b);
+          status = gsl_linalg_QR_UD_decomp(&S11.matrix, &Dj.vector, &Y11.matrix, &T11.matrix);
+        }
+      else
+        {
+          gsl_matrix_view Y1 = gsl_matrix_submatrix(Y, 0, j, j + b, b);
+          status = aux_QR_TRD_decomp(&S11.matrix, &Y1.matrix, &Dj.vector, &T11.matrix);
+        }
+
+      if (status)
+        return status;
+
+      if (j + b < N)
+        {
+          const size_t nc = N - j - b;
+          gsl_matrix_view S12 = gsl_matrix_submatrix(U, j, j + b, b, nc);
+          gsl_matrix_view Y1t = gsl_matrix_submatrix(Y, j, j, b, b);
+          gsl_matrix_view A2t = gsl_matrix_submatrix(Y, j, j + b, b, nc);
+          gsl_matrix_view W = gsl_matrix_submatrix(T, 0, j + b, b, nc);
+
+          gsl_matrix_memcpy(&W.matrix, &S12.matrix);                                                       /* W := S12 */
+
+          if (j > 0)
+            {
+              gsl_matrix_view Y1d = gsl_matrix_submatrix(Y, 0, j, j, b);
+              gsl_matrix_view A2d = gsl_matrix_submatrix(Y, 0, j + b, j, nc);
+              gsl_blas_dgemm(CblasTrans, CblasNoTrans, 1.0, &Y1d.matrix, &A2d.matrix, 1.0, &W.matrix);     /* W := W + Y1d^T A2d */
+            }
+
+          gsl_blas_dtrmm(CblasLeft, CblasUpper, CblasTrans, CblasNonUnit, 1.0, &T11.matrix, &W.matrix);    /* W := T_j^T W */
+          gsl_matrix_sub(&S12.matrix, &W.matrix);                                                          /* S12 := S12 - W */
+
+          if (j > 0)
+            {
+              gsl_matrix_view Y1d = gsl_matrix_submatrix(Y, 0, j, j, b);
+              gsl_matrix_view A2d = gsl_matrix_submatrix(Y, 0, j + b, j, nc);
+              gsl_blas_dgemm(CblasNoTrans, CblasNoTrans, -1.0, &Y1d.matrix, &W.matrix, 1.0, &A2d.matrix);  /* A2d := A2d - Y1d W */
+            }
+
+          gsl_blas_dtrmm(CblasLeft, CblasUpper, CblasNoTrans, CblasNonUnit, -1.0, &Y1t.matrix, &W.matrix); /* W := -Y1t W */
+          gsl_matrix_memcpy(&A2t.matrix, &W.matrix);                                                       /* A2t := -Y1t W */
+        }
+    }
+
+  return GSL_SUCCESS;
+}
+
 /* Find the least squares solution to the overdetermined system 
  *
  *   [ U ] x = b
@@ -214,7 +306,7 @@ gsl_linalg_QR_UD_decomp (gsl_matrix * U, const gsl_vector * D, gsl_matrix * Y, g
  *
  * Inputs: R    - upper triangular R matrix, N-by-N
  *         Y    - upper triangular Y matrix, N-by-N
- *         T    - upper triangular block reflector, N-by-N
+ *         T    - block reflector, nb-by-N, from gsl_linalg_QR_UD_decomp
  *         b    - right hand side, size 2*N
  *         x    - (output) solution, size 2*N
  *                x(1:N) = least squares solution vector
@@ -241,9 +333,9 @@ gsl_linalg_QR_UD_lssolve (const gsl_matrix * R, const gsl_matrix * Y, const gsl_
     {
       GSL_ERROR ("Y and R must have same dimensions", GSL_EBADLEN);
     }
-  else if (T->size1 != N || T->size2 != N)
+  else if (T->size1 > N || T->size2 != N)
     {
-      GSL_ERROR ("T matrix must be N-by-N", GSL_EBADLEN);
+      GSL_ERROR ("T matrix must be nb-by-N with nb <= N", GSL_EBADLEN);
     }
   else if (M != b->size)
     {
@@ -272,7 +364,7 @@ gsl_linalg_QR_UD_lssolve (const gsl_matrix * R, const gsl_matrix * Y, const gsl_
  *
  * Inputs: R    - upper triangular R matrix, N-by-N
  *         Y    - upper triangular Y matrix, N-by-N
- *         T    - upper triangular block reflector, N-by-N
+ *         T    - block reflector, nb-by-N, from gsl_linalg_QR_UD_decomp
  *         x    - (input/output) solution, size 2*N
  *                on input, right hand side vector b, length 2*N;
  *                on output,
@@ -300,9 +392,9 @@ gsl_linalg_QR_UD_lssvx (const gsl_matrix * R, const gsl_matrix * Y, const gsl_ma
     {
       GSL_ERROR ("Y and R must have same dimensions", GSL_EBADLEN);
     }
-  else if (T->size1 != N || T->size2 != N)
+  else if (T->size1 > N || T->size2 != N)
     {
-      GSL_ERROR ("T matrix must be N-by-N", GSL_EBADLEN);
+      GSL_ERROR ("T matrix must be nb-by-N with nb <= N", GSL_EBADLEN);
     }
   else if (M != x->size)
     {
@@ -323,7 +415,7 @@ gsl_linalg_QR_UD_QTvec()
   Apply 2N-by-2N Q^T to the 2N-by-1 vector b
 
 Inputs: Y    - upper triangular Y matrix encoded by gsl_linalg_QR_UD_decomp, N-by-N
-        T    - block reflector matrix, N-by-N
+        T    - block reflector matrix, nb-by-N
         b    - 2N-by-1 vector replaced by Q^T b on output
         work - workspace, length N
 
@@ -348,9 +440,9 @@ gsl_linalg_QR_UD_QTvec(const gsl_matrix * Y, const gsl_matrix * T, gsl_vector * 
     {
       GSL_ERROR ("Y matrix must be square", GSL_ENOTSQR);
     }
-  else if (T->size1 != N || T->size2 != N)
+  else if (T->size1 > N || T->size2 != N)
     {
-      GSL_ERROR ("T matrix must be N-by-N", GSL_EBADLEN);
+      GSL_ERROR ("T matrix must be nb-by-N with nb <= N", GSL_EBADLEN);
     }
   else if (b->size != M)
     {

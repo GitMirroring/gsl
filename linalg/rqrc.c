@@ -39,6 +39,12 @@ static int unpack_Q2(const gsl_matrix_complex * QR, const gsl_matrix_complex * T
 static int aux_ULH(const gsl_matrix_complex * L, gsl_matrix_complex * U);
 static int aux_mLU(gsl_matrix_complex * A);
 static int aux_ApUBH(const gsl_matrix_complex * U, const gsl_matrix_complex * B, gsl_matrix_complex * A);
+static int qr_decomp_r_blocked (gsl_matrix_complex * A, gsl_matrix_complex * T);
+static void qr_full_T (const gsl_matrix_complex * QR, const gsl_matrix_complex * T, gsl_matrix_complex * Tf);
+static void qr_QHvec_panel (const gsl_matrix_complex * V, const gsl_matrix_complex * T,
+                            gsl_vector_complex * b, gsl_vector_complex * work);
+static void qr_QHmat_panel (const gsl_matrix_complex * V, const gsl_matrix_complex * T,
+                            gsl_matrix_complex * B, gsl_matrix_complex * work);
 
 /*
 gsl_linalg_complex_QR_decomp_r()
@@ -49,7 +55,9 @@ Elmroth, E. and Gustavson, F.G., 2000. Applying recursion to serial and parallel
   44(4), pp.605-624.
 
 Inputs: A - matrix to be factored, M-by-N with M >= N
-        T - N-by-N upper triangular factor of block reflector
+        T - nb-by-N, 1 <= nb <= N: with nb = N, the N-by-N upper
+            triangular factor of the block reflector; with nb < N, the
+            triangular factors of the panels (see note 2)
 
 Return: success/error
 
@@ -60,6 +68,14 @@ are columns of V. The matrix Q is
 Q = I - V T V^H
 
 where T is upper triangular. Note that diag(T) = tau
+
+2) With nb < N the columns are factored in panels of nb (the last one
+may be smaller), each by the recursive algorithm, and the panel's block
+reflector is applied to the remaining columns with Level 3 BLAS, as in
+LAPACK ZGEQRT: T(0:b-1,j:j+b-1) is the b-by-b triangular factor T_j of
+the panel of columns j:j+b-1 (j a multiple of nb, b = min(nb, N-j)), and
+Q = Q_1 Q_2 ... with Q_j = I - V_j T_j V_j^H. The flops for the
+off-diagonal blocks of the full T are not spent.
 */
 
 int
@@ -72,13 +88,13 @@ gsl_linalg_complex_QR_decomp_r (gsl_matrix_complex * A, gsl_matrix_complex * T)
     {
       GSL_ERROR ("M must be >= N", GSL_EBADLEN);
     }
-  else if (T->size1 != T->size2)
+  else if (T->size1 > N || T->size2 != N)
     {
-      GSL_ERROR ("T matrix must be square", GSL_ENOTSQR);
+      GSL_ERROR ("T matrix must be nb-by-N with nb <= N", GSL_EBADLEN);
     }
-  else if (T->size1 != N)
+  else if (T->size1 < N)
     {
-      GSL_ERROR ("T matrix does not match dimensions of A", GSL_EBADLEN);
+      return qr_decomp_r_blocked (A, T);
     }
   else if (N == 1)
     {
@@ -202,6 +218,67 @@ gsl_linalg_complex_QR_decomp_r (gsl_matrix_complex * A, gsl_matrix_complex * T)
     }
 }
 
+/*
+qr_decomp_r_blocked()
+  gsl_linalg_complex_QR_decomp_r() in panels of nb = T->size1 < N columns
+
+Each panel A(j:M-1,j:j+b-1) is factored by the recursive algorithm, giving
+T_j in T(0:b-1,j:j+b-1), and Q_j^H is applied to the remaining columns,
+
+  [ C1 ] := Q_j^H [ C1 ] = [ C1 - V1 W ]
+  [ C2 ]          [ C2 ]   [ C2 - V2 W ]
+
+with W = T_j^H (V1^H C1 + V2^H C2) stored in the columns of T not yet used
+by later panels (V1 unit lower triangular, as in Eq. 3 above)
+*/
+
+static int
+qr_decomp_r_blocked (gsl_matrix_complex * A, gsl_matrix_complex * T)
+{
+  const size_t M = A->size1;
+  const size_t N = A->size2;
+  const size_t nb = T->size1;
+  size_t j;
+
+  for (j = 0; j < N; j += nb)
+    {
+      const size_t b = GSL_MIN (nb, N - j);
+      gsl_matrix_complex_view Aj = gsl_matrix_complex_submatrix(A, j, j, M - j, b);
+      gsl_matrix_complex_view T11 = gsl_matrix_complex_submatrix(T, 0, j, b, b);
+      int status;
+
+      status = gsl_linalg_complex_QR_decomp_r(&Aj.matrix, &T11.matrix);
+      if (status)
+        return status;
+
+      if (j + b < N)
+        {
+          /* M >= N, so M - j - b > 0 */
+          const size_t nc = N - j - b;
+          gsl_matrix_complex_view V1 = gsl_matrix_complex_submatrix(A, j, j, b, b);
+          gsl_matrix_complex_view V2 = gsl_matrix_complex_submatrix(A, j + b, j, M - j - b, b);
+          gsl_matrix_complex_view C1 = gsl_matrix_complex_submatrix(A, j, j + b, b, nc);
+          gsl_matrix_complex_view C2 = gsl_matrix_complex_submatrix(A, j + b, j + b, M - j - b, nc);
+          gsl_matrix_complex_view W = gsl_matrix_complex_submatrix(T, 0, j + b, b, nc);
+
+          gsl_matrix_complex_memcpy(&W.matrix, &C1.matrix);                                           /* W := C1 */
+          gsl_blas_ztrmm(CblasLeft, CblasLower, CblasConjTrans, CblasUnit, GSL_COMPLEX_ONE,
+                         &V1.matrix, &W.matrix);                                                      /* W := V1^H C1 */
+          gsl_blas_zgemm(CblasConjTrans, CblasNoTrans, GSL_COMPLEX_ONE, &V2.matrix, &C2.matrix,
+                         GSL_COMPLEX_ONE, &W.matrix);                                                 /* W := W + V2^H C2 */
+          gsl_blas_ztrmm(CblasLeft, CblasUpper, CblasConjTrans, CblasNonUnit, GSL_COMPLEX_ONE,
+                         &T11.matrix, &W.matrix);                                                     /* W := T_j^H W */
+          gsl_blas_zgemm(CblasNoTrans, CblasNoTrans, GSL_COMPLEX_NEGONE, &V2.matrix, &W.matrix,
+                         GSL_COMPLEX_ONE, &C2.matrix);                                                /* C2 := C2 - V2 W */
+          gsl_blas_ztrmm(CblasLeft, CblasLower, CblasNoTrans, CblasUnit, GSL_COMPLEX_ONE,
+                         &V1.matrix, &W.matrix);                                                      /* W := V1 W */
+          gsl_matrix_complex_sub(&C1.matrix, &W.matrix);                                              /* C1 := C1 - V1 W */
+        }
+    }
+
+  return GSL_SUCCESS;
+}
+
 /* Solves the square system A x = b for x using the QR factorisation,
  *
  *  R x = Q^H b
@@ -219,9 +296,9 @@ gsl_linalg_complex_QR_solve_r (const gsl_matrix_complex * QR, const gsl_matrix_c
     {
       GSL_ERROR ("QR matrix must be square", GSL_ENOTSQR);
     }
-  else if (T->size1 != QR->size1 || T->size2 != QR->size2)
+  else if (T->size1 > N || T->size2 != N)
     {
-      GSL_ERROR ("T matrix must be N-by-N", GSL_EBADLEN);
+      GSL_ERROR ("T matrix must be nb-by-N with nb <= N", GSL_EBADLEN);
     }
   else if (N != b->size)
     {
@@ -230,6 +307,27 @@ gsl_linalg_complex_QR_solve_r (const gsl_matrix_complex * QR, const gsl_matrix_c
   else if (N != x->size)
     {
       GSL_ERROR ("matrix size must match solution size", GSL_EBADLEN);
+    }
+  else if (T->size1 < N)
+    {
+      /* blocked T and no workspace: apply the reflectors H_i^H = I - conj(tau_i) v_i v_i^H
+       * one at a time, tau_i being on the diagonal of the panel's T_j */
+      const size_t nb = T->size1;
+      size_t i;
+
+      gsl_vector_complex_memcpy(x, b);
+
+      for (i = 0; i < N; ++i)
+        {
+          gsl_vector_complex_const_view vi = gsl_matrix_complex_const_subcolumn(QR, i, i, N - i);
+          gsl_vector_complex_view xi = gsl_vector_complex_subvector(x, i, N - i);
+          gsl_complex ti = gsl_complex_conjugate(gsl_matrix_complex_get(T, i % nb, i));
+          gsl_linalg_complex_householder_hv(ti, &vi.vector, &xi.vector);
+        }
+
+      gsl_blas_ztrsv (CblasUpper, CblasNoTrans, CblasNonUnit, QR, x);
+
+      return GSL_SUCCESS;
     }
   else
     {
@@ -270,7 +368,7 @@ gsl_linalg_complex_QR_solve_r (const gsl_matrix_complex * QR, const gsl_matrix_c
  * for M >= N using the QR factorization A = Q R. 
  *
  * Inputs: QR   - [R; V] matrix, M-by-N
- *         T    - upper triangular block reflector, N-by-N
+ *         T    - block reflector, nb-by-N, from gsl_linalg_complex_QR_decomp_r
  *         b    - right hand side, size M
  *         x    - (output) solution, size M
  *                x(1:N) = least squares solution vector
@@ -289,9 +387,9 @@ gsl_linalg_complex_QR_lssolve_r (const gsl_matrix_complex * QR, const gsl_matrix
     {
       GSL_ERROR ("QR matrix must have M >= N", GSL_EBADLEN);
     }
-  else if (T->size1 != N || T->size2 != N)
+  else if (T->size1 > N || T->size2 != N)
     {
-      GSL_ERROR ("T matrix must be N-by-N", GSL_EBADLEN);
+      GSL_ERROR ("T matrix must be nb-by-N with nb <= N", GSL_EBADLEN);
     }
   else if (M != b->size)
     {
@@ -328,7 +426,7 @@ gsl_linalg_complex_QR_lssolve_r (const gsl_matrix_complex * QR, const gsl_matrix
  * for M >= N using the QR factorization A = Q R. 
  *
  * Inputs: QR   - [R; V] matrix, M-by-N
- *         T    - upper triangular block reflector, N-by-N
+ *         T    - block reflector, nb-by-N, from gsl_linalg_complex_QR_decomp_r
  *         B    - right hand sides, size M-by-nrhs
  *         X    - (output) solution, size M-by-nrhs
  *                x(1:N,k)   = least squares solution vector for B(:,k)
@@ -348,9 +446,9 @@ gsl_linalg_complex_QR_lssolvem_r (const gsl_matrix_complex * QR, const gsl_matri
     {
       GSL_ERROR ("QR matrix must have M >= N", GSL_EBADLEN);
     }
-  else if (T->size1 != N || T->size2 != N)
+  else if (T->size1 > N || T->size2 != N)
     {
-      GSL_ERROR ("T matrix must be N-by-N", GSL_EBADLEN);
+      GSL_ERROR ("T matrix must be nb-by-N with nb <= N", GSL_EBADLEN);
     }
   else if (B->size1 != M)
     {
@@ -386,7 +484,7 @@ gsl_linalg_complex_QR_unpack_r()
   Unpack matrices Q and R
 
 Inputs: QR - packed QR format, M-by-N
-        T  - block reflector matrix, N-by-N
+        T  - block reflector matrix, nb-by-N
         Q  - (output) Q matrix, M-by-M
         R  - (output) R matrix, N-by-N
 
@@ -394,6 +492,9 @@ Return: success/error
 
 Notes:
 1) Implementation provided by Julien Langou
+
+2) For nb < N the full N-by-N T is first assembled in Q from the panels'
+T_j (qr_full_T()), so no workspace is needed
 */
 
 int
@@ -415,23 +516,35 @@ gsl_linalg_complex_QR_unpack_r(const gsl_matrix_complex * QR, const gsl_matrix_c
     {
       GSL_ERROR ("R matrix must be N-by-N", GSL_EBADLEN);
     }
-  else if (T->size1 != N || T->size2 != N)
+  else if (T->size1 > N || T->size2 != N)
     {
-      GSL_ERROR ("T matrix must be N-by-N", GSL_EBADLEN);
+      GSL_ERROR ("T matrix must be nb-by-N with nb <= N", GSL_EBADLEN);
     }
   else
     {
       gsl_matrix_complex_const_view RV = gsl_matrix_complex_const_submatrix(QR, 0, 0, N, N);
       gsl_matrix_complex_view Q1 = gsl_matrix_complex_submatrix(Q, 0, 0, M, N);
+      gsl_matrix_complex_view Tf = gsl_matrix_complex_submatrix(Q, 0, 0, N, N);
       gsl_matrix_complex_view m;
+
+      /* upper triangle of Q(1:N,1:N) := T */
+      if (T->size1 == N)
+        gsl_matrix_complex_tricpy(CblasUpper, CblasNonUnit, &Tf.matrix, T);
+      else
+        qr_full_T(QR, T, &Tf.matrix);
+
+      /* Q2 first: it reads T from Q(1:N,1:N), which unpack_Q1 overwrites */
+      if (M > N)
+        {
+          gsl_matrix_complex_view Q2 = gsl_matrix_complex_submatrix(Q, 0, N, M, M - N);
+          unpack_Q2(QR, &Tf.matrix, &Q2.matrix);
+        }
 
       /*
        * set Q1 = [ T ]
        *          [ V ]
        */
-      m = gsl_matrix_complex_submatrix(Q, 0, 0, N, N);
-      gsl_matrix_complex_tricpy(CblasUpper, CblasNonUnit, &m.matrix, T);
-      gsl_matrix_complex_tricpy(CblasLower, CblasUnit, &m.matrix, &RV.matrix);
+      gsl_matrix_complex_tricpy(CblasLower, CblasUnit, &Tf.matrix, &RV.matrix);
 
       if (M > N)
         {
@@ -441,12 +554,6 @@ gsl_linalg_complex_QR_unpack_r(const gsl_matrix_complex * QR, const gsl_matrix_c
         }
 
       unpack_Q1(&Q1.matrix);
-
-      if (M > N)
-        {
-          gsl_matrix_complex_view Q2 = gsl_matrix_complex_submatrix(Q, 0, N, M, M - N);
-          unpack_Q2(QR, T, &Q2.matrix);
-        }
 
       /* copy R */
       gsl_matrix_complex_tricpy(CblasUpper, CblasNonUnit, R, &RV.matrix);
@@ -460,7 +567,7 @@ gsl_linalg_QR_QHvec_r()
   Apply M-by-M Q^H to the M-by-1 vector b
 
 Inputs: QR   - [R; V] matrix encoded by gsl_linalg_complex_QR_decomp_r
-        T    - block reflector matrix
+        T    - block reflector matrix, nb-by-N
         b    - M-by-1 vector replaced by Q^H b on output
         work - workspace, length N
 
@@ -473,6 +580,8 @@ Notes:
            [ b2 ]   [ V2 w ]
 
 where w = T^H ( V1^H b1 + V2^H b2 )
+
+2) With nb < N, Q^H = Q_k^H ... Q_1^H is applied one panel at a time
 */
 
 int
@@ -486,9 +595,9 @@ gsl_linalg_complex_QR_QHvec_r(const gsl_matrix_complex * QR, const gsl_matrix_co
     {
       GSL_ERROR ("M must be >= N", GSL_EBADLEN);
     }
-  else if (T->size1 != N || T->size2 != N)
+  else if (T->size1 > N || T->size2 != N)
     {
-      GSL_ERROR ("T matrix must be N-by-N", GSL_EBADLEN);
+      GSL_ERROR ("T matrix must be nb-by-N with nb <= N", GSL_EBADLEN);
     }
   else if (b->size != M)
     {
@@ -500,39 +609,61 @@ gsl_linalg_complex_QR_QHvec_r(const gsl_matrix_complex * QR, const gsl_matrix_co
     }
   else
     {
-      gsl_matrix_complex_const_view V1 = gsl_matrix_complex_const_submatrix(QR, 0, 0, N, N);
-      gsl_vector_complex_view b1 = gsl_vector_complex_subvector(b, 0, N);
-      gsl_vector_complex_view b2;
+      const size_t nb = T->size1;
+      size_t j;
 
-      /* work := V1^H b1 */
-      gsl_vector_complex_memcpy(work, &b1.vector);
-      gsl_blas_ztrmv(CblasLower, CblasConjTrans, CblasUnit, &V1.matrix, work);
-
-      if (M > N)
+      for (j = 0; j < N; j += nb)
         {
-          gsl_matrix_complex_const_view V2 = gsl_matrix_complex_const_submatrix(QR, N, 0, M - N, N);
+          const size_t p = GSL_MIN (nb, N - j);
+          gsl_matrix_complex_const_view Vj = gsl_matrix_complex_const_submatrix(QR, j, j, M - j, p);
+          gsl_matrix_complex_const_view Tj = gsl_matrix_complex_const_submatrix(T, 0, j, p, p);
+          gsl_vector_complex_view bj = gsl_vector_complex_subvector(b, j, M - j);
+          gsl_vector_complex_view w = gsl_vector_complex_subvector(work, 0, p);
 
-          /* work = work + V2^H b2 */
-          b2 = gsl_vector_complex_subvector(b, N, M - N);
-          gsl_blas_zgemv(CblasConjTrans, GSL_COMPLEX_ONE, &V2.matrix, &b2.vector, GSL_COMPLEX_ONE, work);
+          qr_QHvec_panel(&Vj.matrix, &Tj.matrix, &bj.vector, &w.vector);
         }
-
-      /* work = T^H * work */
-      gsl_blas_ztrmv(CblasUpper, CblasConjTrans, CblasNonUnit, T, work);
-
-      if (M > N)
-        {
-          /* b2 = b2 - V2 * work */
-          gsl_matrix_complex_const_view V2 = gsl_matrix_complex_const_submatrix(QR, N, 0, M - N, N);
-          gsl_blas_zgemv(CblasNoTrans, GSL_COMPLEX_NEGONE, &V2.matrix, work, GSL_COMPLEX_ONE, &b2.vector);
-        }
-
-      /* b1 = b1 - V1 * work */
-      gsl_blas_ztrmv(CblasLower, CblasNoTrans, CblasUnit, &V1.matrix, work);
-      gsl_vector_complex_sub(&b1.vector, work);
 
       return GSL_SUCCESS;
     }
+}
+
+/* b := Q^H b for one block reflector Q = I - V T V^H, V = [ V1 ; V2 ] M-by-N, V1 unit lower triangular */
+static void
+qr_QHvec_panel (const gsl_matrix_complex * V, const gsl_matrix_complex * T,
+                gsl_vector_complex * b, gsl_vector_complex * work)
+{
+  const size_t M = V->size1;
+  const size_t N = V->size2;
+  gsl_matrix_complex_const_view V1 = gsl_matrix_complex_const_submatrix(V, 0, 0, N, N);
+  gsl_vector_complex_view b1 = gsl_vector_complex_subvector(b, 0, N);
+  gsl_vector_complex_view b2;
+
+  /* work := V1^H b1 */
+  gsl_vector_complex_memcpy(work, &b1.vector);
+  gsl_blas_ztrmv(CblasLower, CblasConjTrans, CblasUnit, &V1.matrix, work);
+
+  if (M > N)
+    {
+      gsl_matrix_complex_const_view V2 = gsl_matrix_complex_const_submatrix(V, N, 0, M - N, N);
+
+      /* work = work + V2^H b2 */
+      b2 = gsl_vector_complex_subvector(b, N, M - N);
+      gsl_blas_zgemv(CblasConjTrans, GSL_COMPLEX_ONE, &V2.matrix, &b2.vector, GSL_COMPLEX_ONE, work);
+    }
+
+  /* work = T^H * work */
+  gsl_blas_ztrmv(CblasUpper, CblasConjTrans, CblasNonUnit, T, work);
+
+  if (M > N)
+    {
+      /* b2 = b2 - V2 * work */
+      gsl_matrix_complex_const_view V2 = gsl_matrix_complex_const_submatrix(V, N, 0, M - N, N);
+      gsl_blas_zgemv(CblasNoTrans, GSL_COMPLEX_NEGONE, &V2.matrix, work, GSL_COMPLEX_ONE, &b2.vector);
+    }
+
+  /* b1 = b1 - V1 * work */
+  gsl_blas_ztrmv(CblasLower, CblasNoTrans, CblasUnit, &V1.matrix, work);
+  gsl_vector_complex_sub(&b1.vector, work);
 }
 
 /*
@@ -540,12 +671,14 @@ gsl_linalg_QR_QHmat_r()
   Apply M-by-M Q^H to the M-by-K matrix B
 
 Inputs: QR   - [R; V] matrix encoded by gsl_linalg_complex_QR_decomp_r
-        T    - block reflector matrix
+        T    - block reflector matrix, nb-by-N
         B    - M-by-K matrix replaced by Q^H B on output
         work - N-by-K workspace
 
 Notes:
 1) Provided by Julien Langou
+
+2) With nb < N, Q^H = Q_k^H ... Q_1^H is applied one panel at a time
 */
 
 int
@@ -560,9 +693,9 @@ gsl_linalg_complex_QR_QHmat_r(const gsl_matrix_complex * QR, const gsl_matrix_co
     {
       GSL_ERROR ("M must be >= N", GSL_EBADLEN);
     }
-  else if (T->size1 != N || T->size2 != N)
+  else if (T->size1 > N || T->size2 != N)
     {
-      GSL_ERROR ("T matrix must be N-by-N", GSL_EBADLEN);
+      GSL_ERROR ("T matrix must be nb-by-N with nb <= N", GSL_EBADLEN);
     }
   else if (B->size1 != M)
     {
@@ -574,41 +707,121 @@ gsl_linalg_complex_QR_QHmat_r(const gsl_matrix_complex * QR, const gsl_matrix_co
     }
   else
     {
-      gsl_matrix_complex_const_view V1 = gsl_matrix_complex_const_submatrix(QR, 0, 0, N, N);
-      gsl_matrix_complex_view B1 = gsl_matrix_complex_submatrix(B, 0, 0, N, K);
-      gsl_matrix_complex_view B2;
+      const size_t nb = T->size1;
+      size_t j;
 
-      /* work := V1^H B1 */
-      gsl_matrix_complex_memcpy(work, &B1.matrix);
-      gsl_blas_ztrmm(CblasLeft, CblasLower, CblasConjTrans, CblasUnit,
-                     GSL_COMPLEX_ONE, &V1.matrix, work);
-
-      if (M > N)
+      for (j = 0; j < N; j += nb)
         {
-          gsl_matrix_complex_const_view V2 = gsl_matrix_complex_const_submatrix(QR, N, 0, M - N, N);
+          const size_t p = GSL_MIN (nb, N - j);
+          gsl_matrix_complex_const_view Vj = gsl_matrix_complex_const_submatrix(QR, j, j, M - j, p);
+          gsl_matrix_complex_const_view Tj = gsl_matrix_complex_const_submatrix(T, 0, j, p, p);
+          gsl_matrix_complex_view Bj = gsl_matrix_complex_submatrix(B, j, 0, M - j, K);
+          gsl_matrix_complex_view w = gsl_matrix_complex_submatrix(work, 0, 0, p, K);
 
-          /* work = work + V2^H B2 */
-          B2 = gsl_matrix_complex_submatrix(B, N, 0, M - N, K);
-          gsl_blas_zgemm(CblasConjTrans, CblasNoTrans, GSL_COMPLEX_ONE,
-                         &V2.matrix, &B2.matrix, GSL_COMPLEX_ONE, work);
+          qr_QHmat_panel(&Vj.matrix, &Tj.matrix, &Bj.matrix, &w.matrix);
         }
-
-      /* work = T^H * work */
-      gsl_blas_ztrmm(CblasLeft, CblasUpper, CblasConjTrans, CblasNonUnit, GSL_COMPLEX_ONE, T, work);
-
-      if (M > N)
-        {
-          /* B2 = B2 - V2 * work */
-          gsl_matrix_complex_const_view V2 = gsl_matrix_complex_const_submatrix(QR, N, 0, M - N, N);
-          gsl_blas_zgemm(CblasNoTrans, CblasNoTrans, GSL_COMPLEX_NEGONE,
-                         &V2.matrix, work, GSL_COMPLEX_ONE, &B2.matrix);
-        }
-
-      /* B1 = B1 - V1 * work */
-      gsl_blas_ztrmm(CblasLeft, CblasLower, CblasNoTrans, CblasUnit, GSL_COMPLEX_ONE, &V1.matrix, work);
-      gsl_matrix_complex_sub(&B1.matrix, work);
 
       return GSL_SUCCESS;
+    }
+}
+
+/* B := Q^H B for one block reflector Q = I - V T V^H, V = [ V1 ; V2 ] M-by-N, V1 unit lower triangular */
+static void
+qr_QHmat_panel (const gsl_matrix_complex * V, const gsl_matrix_complex * T,
+                gsl_matrix_complex * B, gsl_matrix_complex * work)
+{
+  const size_t M = V->size1;
+  const size_t N = V->size2;
+  const size_t K = B->size2;
+  gsl_matrix_complex_const_view V1 = gsl_matrix_complex_const_submatrix(V, 0, 0, N, N);
+  gsl_matrix_complex_view B1 = gsl_matrix_complex_submatrix(B, 0, 0, N, K);
+  gsl_matrix_complex_view B2;
+
+  /* work := V1^H B1 */
+  gsl_matrix_complex_memcpy(work, &B1.matrix);
+  gsl_blas_ztrmm(CblasLeft, CblasLower, CblasConjTrans, CblasUnit,
+                 GSL_COMPLEX_ONE, &V1.matrix, work);
+
+  if (M > N)
+    {
+      gsl_matrix_complex_const_view V2 = gsl_matrix_complex_const_submatrix(V, N, 0, M - N, N);
+
+      /* work = work + V2^H B2 */
+      B2 = gsl_matrix_complex_submatrix(B, N, 0, M - N, K);
+      gsl_blas_zgemm(CblasConjTrans, CblasNoTrans, GSL_COMPLEX_ONE,
+                     &V2.matrix, &B2.matrix, GSL_COMPLEX_ONE, work);
+    }
+
+  /* work = T^H * work */
+  gsl_blas_ztrmm(CblasLeft, CblasUpper, CblasConjTrans, CblasNonUnit, GSL_COMPLEX_ONE, T, work);
+
+  if (M > N)
+    {
+      /* B2 = B2 - V2 * work */
+      gsl_matrix_complex_const_view V2 = gsl_matrix_complex_const_submatrix(V, N, 0, M - N, N);
+      gsl_blas_zgemm(CblasNoTrans, CblasNoTrans, GSL_COMPLEX_NEGONE,
+                     &V2.matrix, work, GSL_COMPLEX_ONE, &B2.matrix);
+    }
+
+  /* B1 = B1 - V1 * work */
+  gsl_blas_ztrmm(CblasLeft, CblasLower, CblasNoTrans, CblasUnit, GSL_COMPLEX_ONE, &V1.matrix, work);
+  gsl_matrix_complex_sub(&B1.matrix, work);
+}
+
+/*
+qr_full_T()
+  Assemble the N-by-N upper triangular T of Q = I - V T V^H from the
+panels' T_j of a blocked factorization (nb = T->size1 < N), in the upper
+triangle of Tf; the strict lower triangle of Tf is not touched
+
+Notes:
+1) Merging the reflector of columns 0:j-1 (T11) with that of the panel
+j:j+b-1 (T22) gives T12 = -T11 V1^H V2 T22 (Eq. 13 of the recursive
+algorithm), where V2 is zero above row j, so
+V1^H V2 = V1(j:j+b-1,:)^H V22 + V1(j+b:M-1,:)^H V32 with V22 unit lower
+triangular
+*/
+
+static void
+qr_full_T (const gsl_matrix_complex * QR, const gsl_matrix_complex * T, gsl_matrix_complex * Tf)
+{
+  const size_t M = QR->size1;
+  const size_t N = QR->size2;
+  const size_t nb = T->size1;
+  size_t j;
+
+  for (j = 0; j < N; j += nb)
+    {
+      const size_t b = GSL_MIN (nb, N - j);
+      gsl_matrix_complex_const_view Tj = gsl_matrix_complex_const_submatrix(T, 0, j, b, b);
+      gsl_matrix_complex_view T22 = gsl_matrix_complex_submatrix(Tf, j, j, b, b);
+
+      gsl_matrix_complex_tricpy(CblasUpper, CblasNonUnit, &T22.matrix, &Tj.matrix);
+
+      if (j > 0)
+        {
+          gsl_matrix_complex_view T11 = gsl_matrix_complex_submatrix(Tf, 0, 0, j, j);
+          gsl_matrix_complex_view T12 = gsl_matrix_complex_submatrix(Tf, 0, j, j, b);
+          gsl_matrix_complex_const_view V21 = gsl_matrix_complex_const_submatrix(QR, j, 0, b, j);
+          gsl_matrix_complex_const_view V22 = gsl_matrix_complex_const_submatrix(QR, j, j, b, b);
+
+          gsl_matrix_complex_conjtrans_memcpy(&T12.matrix, &V21.matrix);                             /* T12 := V21^H */
+          gsl_blas_ztrmm(CblasRight, CblasLower, CblasNoTrans, CblasUnit, GSL_COMPLEX_ONE,
+                         &V22.matrix, &T12.matrix);                                                  /* T12 := V21^H V22 */
+
+          if (M > j + b)
+            {
+              gsl_matrix_complex_const_view V31 = gsl_matrix_complex_const_submatrix(QR, j + b, 0, M - j - b, j);
+              gsl_matrix_complex_const_view V32 = gsl_matrix_complex_const_submatrix(QR, j + b, j, M - j - b, b);
+              gsl_blas_zgemm(CblasConjTrans, CblasNoTrans, GSL_COMPLEX_ONE, &V31.matrix, &V32.matrix,
+                             GSL_COMPLEX_ONE, &T12.matrix);                                          /* T12 := T12 + V31^H V32 */
+            }
+
+          gsl_blas_ztrmm(CblasLeft, CblasUpper, CblasNoTrans, CblasNonUnit, GSL_COMPLEX_NEGONE,
+                         &T11.matrix, &T12.matrix);                                                  /* T12 := -T11 T12 */
+          gsl_blas_ztrmm(CblasRight, CblasUpper, CblasNoTrans, CblasNonUnit, GSL_COMPLEX_ONE,
+                         &T22.matrix, &T12.matrix);                                                  /* T12 := T12 T22 */
+        }
     }
 }
 

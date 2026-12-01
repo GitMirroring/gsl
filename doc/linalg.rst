@@ -254,6 +254,20 @@ critical applications.
    This algorithm requires :math:`M \ge N` and performs best for
    "tall-skinny" matrices, i.e. :math:`M \gg N`.
 
+   :data:`T` may instead be :math:`n_b`-by-:math:`N` with :math:`1 \le n_b < N`, which
+   selects a blocked factorization: the columns are factored in panels of
+   :math:`n_b` columns (the last panel may be narrower), each panel by the recursive
+   algorithm, and the remaining columns are updated with Level 3 BLAS, as in
+   LAPACK :code:`DGEQRT`. On output, columns :math:`j` to :math:`j+b-1` of the
+   first :math:`b` rows of :data:`T` hold the :math:`b`-by-:math:`b` upper triangular
+   factor :math:`T_j` of the panel starting at column :math:`j` (a multiple of
+   :math:`n_b`), and :math:`Q = Q_1 Q_2 \cdots` with :math:`Q_j = I - V_j T_j V_j^{\dagger}`.
+   This saves the work of forming the off-diagonal blocks of the full :math:`T`,
+   and is usually faster for larger :math:`N`; :math:`n_b = 32` is a good choice.
+   All the functions below which take :data:`T` accept either form, as do the
+   other functions in this chapter whose factorizations use a block reflector
+   (:func:`gsl_linalg_QR_UR_decomp` and the related functions).
+
 .. function:: int gsl_linalg_QR_solve_r (const gsl_matrix * QR, const gsl_matrix * T, const gsl_vector * b, gsl_vector * x)
               int gsl_linalg_complex_QR_solve_r (const gsl_matrix_complex * QR, const gsl_matrix_complex * T, const gsl_vector_complex * b, gsl_vector_complex * x)
 
@@ -501,7 +515,10 @@ and :math:`Y` is dense and of the same dimensions as :math:`A`.
    :math:`U` is :math:`N`-by-:math:`N` upper triangular and :math:`A` is :math:`M`-by-:math:`N`
    dense. On output, :math:`U` is replaced by the :math:`R` factor, and :math:`A` is replaced
    by :math:`Y`.  The :math:`N`-by-:math:`N` upper triangular block reflector is
-   stored in :data:`T` on output.
+   stored in :data:`T` on output. :data:`T` may instead be :math:`n_b`-by-:math:`N`
+   with :math:`n_b < N`, for a blocked factorization in panels of :math:`n_b` columns
+   (see :func:`gsl_linalg_QR_decomp_r`). The strict lower triangle of :math:`U` is not
+   referenced.
 
 .. function:: int gsl_linalg_QR_UR_lssolve (const gsl_matrix * R, const gsl_matrix * Y, const gsl_matrix * T, const gsl_vector * b, gsl_vector * x, gsl_vector * work)
 
@@ -593,6 +610,9 @@ and :math:`Y` is :math:`N`-by-:math:`N` upper triangular.
    :math:`U_1,U_2` are :math:`N`-by-:math:`N` upper triangular. On output, :data:`U1`
    is replaced by the :math:`R` factor, and :data:`U2` is replaced by :math:`Y`. The
    :math:`N`-by-:math:`N` upper triangular block reflector is stored in :data:`T` on output.
+   :data:`T` may instead be :math:`n_b`-by-:math:`N` with :math:`n_b < N`, for a blocked
+   factorization in panels of :math:`n_b` columns (see :func:`gsl_linalg_QR_decomp_r`).
+   The strict lower triangles of :data:`U1` and :data:`U2` are not referenced.
 
 .. function:: int gsl_linalg_QR_UU_lssolve (const gsl_matrix * R, const gsl_matrix * Y, const gsl_matrix * T, const gsl_vector * b, gsl_vector * x, gsl_vector * work)
 
@@ -698,7 +718,10 @@ and :math:`Y` is upper trapezoidal and of the same dimensions as :math:`A`.
    :math:`U` is :math:`N`-by-:math:`N` upper triangular and :math:`A` is :math:`M`-by-:math:`N`
    upper trapezoidal. On output, :math:`U` is replaced by the :math:`R` factor, and :math:`A`
    is replaced by :math:`Y`. The :math:`N`-by-:math:`N` upper triangular block reflector is
-   stored in :data:`T` on output.
+   stored in :data:`T` on output. :data:`T` may instead be :math:`n_b`-by-:math:`N` with
+   :math:`n_b < N`, for a blocked factorization in panels of :math:`n_b` columns (see
+   :func:`gsl_linalg_QR_decomp_r`). The strict lower triangle of :math:`U`, and the
+   elements below the diagonal of the last :math:`N` rows of :math:`A`, are not referenced.
 
 Triangle on Top of Diagonal
 ---------------------------
@@ -747,6 +770,9 @@ and :math:`Y` is :math:`N`-by-:math:`N` upper triangular.
    :math:`N`-by-:math:`N` diagonal. On output, :data:`U`
    is replaced by the :math:`R` factor and :math:`Y` is stored in :data:`Y`. The
    :math:`N`-by-:math:`N` upper triangular block reflector is stored in :data:`T` on output.
+   :data:`T` may instead be :math:`n_b`-by-:math:`N` with :math:`n_b < N`, for a blocked
+   factorization in panels of :math:`n_b` columns (see :func:`gsl_linalg_QR_decomp_r`).
+   The strict lower triangles of :data:`U` and :data:`Y` are not referenced.
 
 .. function:: int gsl_linalg_QR_UD_lssolve (const gsl_matrix * R, const gsl_matrix * Y, const gsl_matrix * T, const gsl_vector * b, gsl_vector * x, gsl_vector * work)
 

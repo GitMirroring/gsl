@@ -3326,6 +3326,10 @@ main(void)
   gsl_test(test_QR_UU_lssolve(r),        "QR_UU LS Solve");
   gsl_test(test_QR_UD_lssolve(r),        "QR_UD LS Solve");
 
+  gsl_test(test_QR_decomp_r_blocked(r),  "QR Decomposition (blocked)");
+  gsl_test(test_QRc_decomp_r_blocked(r), "Complex QR Decomposition (blocked)");
+  gsl_test(test_QR_U_blocked(r),         "QR_UR/UZ/UU/UD Decomposition (blocked)");
+
   gsl_test(test_QL_decomp(r),            "QL Decomposition");
 
   gsl_test(test_LQ_decomp(),             "LQ Decomposition");

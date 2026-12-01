@@ -1,5 +1,16 @@
 * What is new in gsl-2.10:
 
+** blocked QR factorizations: gsl_linalg_QR_decomp_r,
+   gsl_linalg_complex_QR_decomp_r, gsl_linalg_QR_UR_decomp,
+   gsl_linalg_QR_UZ_decomp, gsl_linalg_QR_UU_decomp and
+   gsl_linalg_QR_UD_decomp accept an nb-by-N matrix T with nb < N, which
+   factors the columns in panels of nb with Level 3 BLAS updates (as
+   LAPACK xGEQRT/xTPQRT) and is faster for larger N; the functions which
+   take T (solve, lssolve, QTvec, QTmat, unpack) accept either form
+
+** bug fix in gsl_linalg_QR_UZ_decomp and gsl_linalg_QR_UU_decomp, which
+   incorrectly read the lower triangle of their triangular input
+
 ** gsl_integration_qawf: when the cycle limit is reached, the
    extrapolated result is now kept if it is more accurate than the
    partial sum, and the truncation error is included in the error

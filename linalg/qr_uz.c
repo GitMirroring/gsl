@@ -33,6 +33,7 @@
  */
 
 static double qrtz_householder_transform (double *v0, gsl_vector * v);
+static int qr_uz_blocked (gsl_matrix * S, gsl_matrix * A, gsl_matrix * T);
 
 /*
 gsl_linalg_QR_UZ_decomp()
@@ -47,13 +48,17 @@ Inputs: S   - on input, upper triangular N-by-N matrix
               on output, R factor in upper triangle
         A   - on input, M-by-N upper trapezoidal matrix
               on output, upper trapezoidal of Householder matrix V
-        T   - (output) block reflector matrix, N-by-N
+        T   - (output) block reflector matrix, nb-by-N with 1 <= nb <= N
 
 Notes:
 1) Based on the Elmroth/Gustavson algorithm, taking into account the
 sparse structure of the S,A matrices
 
-2) The Householder matrix V has the special form:
+2) With nb = N, T is the N-by-N upper triangular factor of the block
+reflector of all N columns; with nb < N the factorization is blocked, as
+described for gsl_linalg_QR_UR_decomp()
+
+3) The Householder matrix V has the special form:
 
       N
 V = [ I  ] N
@@ -62,7 +67,7 @@ V = [ I  ] N
 with V~ upper trapezoidal: The matrix V~ is stored in A on output;
 the identity is not stored
 
-3) The orthogonal matrix is
+4) The orthogonal matrix is
 
 Q = I - V T V^T
 */
@@ -85,9 +90,13 @@ gsl_linalg_QR_UZ_decomp (gsl_matrix * S, gsl_matrix * A, gsl_matrix * T)
     {
       GSL_ERROR ("S and A must have same number of columns", GSL_EBADLEN);
     }
-  else if (T->size1 != N || T->size2 != N)
+  else if (T->size1 > N || T->size2 != N)
     {
-      GSL_ERROR ("T matrix has wrong dimensions", GSL_EBADLEN);
+      GSL_ERROR ("T matrix must be nb-by-N with nb <= N", GSL_EBADLEN);
+    }
+  else if (T->size1 < N)
+    {
+      return qr_uz_blocked (S, A, T);
     }
   else if (M == N)
     {
@@ -175,8 +184,9 @@ gsl_linalg_QR_UZ_decomp (gsl_matrix * S, gsl_matrix * A, gsl_matrix * T)
       gsl_blas_dgemm(CblasTrans, CblasNoTrans, 1.0, &A1.matrix, &A2.matrix, 1.0, &T12.matrix);        /* W := S12 + V21^T U12 + V11^T A2 */
       gsl_blas_dtrmm(CblasLeft, CblasUpper, CblasTrans, CblasNonUnit, 1.0, &T11.matrix, &T12.matrix); /* W := T11^T W */
       gsl_blas_dgemm(CblasNoTrans, CblasNoTrans, -1.0, &A1.matrix, &T12.matrix, 1.0, &A2.matrix);     /* A2 := A2 - V11 W */
-      gsl_blas_dgemm(CblasNoTrans, CblasNoTrans, -1.0, &U11.matrix, &T12.matrix, 1.0, &U12.matrix);   /* U12 := U12 - V21 W */
       gsl_matrix_sub(&S12.matrix, &T12.matrix);                                                       /* R12 := S12 - W */
+      gsl_blas_dtrmm(CblasLeft, CblasUpper, CblasNoTrans, CblasNonUnit, 1.0, &U11.matrix, &T12.matrix); /* W := V21 W (V21 = U11 is triangular) */
+      gsl_matrix_sub(&U12.matrix, &T12.matrix);                                                       /* U12 := U12 - V21 W */
 
       /*
        * Eq. 4: recursively factor
@@ -214,6 +224,84 @@ gsl_linalg_QR_UZ_decomp (gsl_matrix * S, gsl_matrix * A, gsl_matrix * T)
 
       return GSL_SUCCESS;
     }
+}
+
+/*
+qr_uz_blocked()
+  gsl_linalg_QR_UZ_decomp() (and gsl_linalg_QR_UU_decomp(), M = N) in
+panels of nb = T->size1 < N columns
+
+The panel of columns j:j+b-1 involves only the first m = M-N+j+b rows of
+A: Y1 = A(0:m-1,j:j+b-1) is again upper trapezoidal, its last b rows a
+triangle Y1t below m-b dense rows Y1d, and it is factored by the recursive
+algorithm. Q_j^T is then applied to the remaining columns,
+
+  W = T_j^T (S12 + Y1d^T A2d + Y1t^T A2t),
+  S12 := S12 - W, A2d := A2d - Y1d W, A2t := A2t - Y1t W,
+
+where A2d, A2t are the rows of A(0:m-1,j+b:N-1) next to Y1d, Y1t (A2t lies
+above the diagonal of the triangle of A, so it is dense). W is stored in
+the columns of T not yet used by later panels. The zero part of A below
+its diagonal is never referenced.
+*/
+
+static int
+qr_uz_blocked (gsl_matrix * S, gsl_matrix * A, gsl_matrix * T)
+{
+  const size_t M = A->size1;
+  const size_t N = S->size1;
+  const size_t nb = T->size1;
+  size_t j;
+
+  for (j = 0; j < N; j += nb)
+    {
+      const size_t b = GSL_MIN (nb, N - j);
+      const size_t m = M - N + j + b;   /* rows of A in this panel */
+      const size_t md = m - b;          /* dense rows above its triangle */
+      gsl_matrix_view S11 = gsl_matrix_submatrix(S, j, j, b, b);
+      gsl_matrix_view Y1 = gsl_matrix_submatrix(A, 0, j, m, b);
+      gsl_matrix_view T11 = gsl_matrix_submatrix(T, 0, j, b, b);
+      int status;
+
+      status = gsl_linalg_QR_UZ_decomp(&S11.matrix, &Y1.matrix, &T11.matrix);
+      if (status)
+        return status;
+
+      if (j + b < N)
+        {
+          const size_t nc = N - j - b;
+          gsl_matrix_view S12 = gsl_matrix_submatrix(S, j, j + b, b, nc);
+          gsl_matrix_view Y1t = gsl_matrix_submatrix(A, md, j, b, b);
+          gsl_matrix_view A2t = gsl_matrix_submatrix(A, md, j + b, b, nc);
+          gsl_matrix_view W = gsl_matrix_submatrix(T, 0, j + b, b, nc);
+
+          gsl_matrix_memcpy(&W.matrix, &A2t.matrix);                                                      /* W := A2t */
+          gsl_blas_dtrmm(CblasLeft, CblasUpper, CblasTrans, CblasNonUnit, 1.0, &Y1t.matrix, &W.matrix);   /* W := Y1t^T A2t */
+
+          if (md > 0)
+            {
+              gsl_matrix_view Y1d = gsl_matrix_submatrix(A, 0, j, md, b);
+              gsl_matrix_view A2d = gsl_matrix_submatrix(A, 0, j + b, md, nc);
+              gsl_blas_dgemm(CblasTrans, CblasNoTrans, 1.0, &Y1d.matrix, &A2d.matrix, 1.0, &W.matrix);    /* W := W + Y1d^T A2d */
+            }
+
+          gsl_matrix_add(&W.matrix, &S12.matrix);                                                         /* W := W + S12 */
+          gsl_blas_dtrmm(CblasLeft, CblasUpper, CblasTrans, CblasNonUnit, 1.0, &T11.matrix, &W.matrix);   /* W := T_j^T W */
+          gsl_matrix_sub(&S12.matrix, &W.matrix);                                                         /* S12 := S12 - W */
+
+          if (md > 0)
+            {
+              gsl_matrix_view Y1d = gsl_matrix_submatrix(A, 0, j, md, b);
+              gsl_matrix_view A2d = gsl_matrix_submatrix(A, 0, j + b, md, nc);
+              gsl_blas_dgemm(CblasNoTrans, CblasNoTrans, -1.0, &Y1d.matrix, &W.matrix, 1.0, &A2d.matrix); /* A2d := A2d - Y1d W */
+            }
+
+          gsl_blas_dtrmm(CblasLeft, CblasUpper, CblasNoTrans, CblasNonUnit, 1.0, &Y1t.matrix, &W.matrix); /* W := Y1t W */
+          gsl_matrix_sub(&A2t.matrix, &W.matrix);                                                         /* A2t := A2t - Y1t W */
+        }
+    }
+
+  return GSL_SUCCESS;
 }
 
 /*
