@@ -32,6 +32,9 @@
 #include <gsl/gsl_linalg.h>
 #include <gsl/gsl_permutation.h>
 
+/* block size of the QR decomposition (gsl_linalg_QRPT_decomp_r) */
+#define LM_QR_NB 32
+
 
 typedef struct
   {
@@ -42,7 +45,8 @@ typedef struct
     double par;
     gsl_matrix *J;             /* Jacobian matrix */
     gsl_matrix *r;             /* R matrix in J = Q R P^T */
-    gsl_vector *tau;
+    gsl_matrix *T;             /* block reflector of Q, nb-by-p */
+    gsl_matrix *workQ;         /* workspace of gsl_linalg_QRPT_decomp_r, (nb+3)-by-p */
     gsl_vector *diag;          /* scaling matrix D = diag(d1,...,dp) */
     gsl_vector *qtf;           /* Q^T f */
     gsl_vector *newton;
@@ -77,250 +81,106 @@ static int
 lmder_alloc (void *vstate, size_t n, size_t p)
 {
   lmder_state_t *state = (lmder_state_t *) vstate;
-  gsl_matrix *r, *J;
-  gsl_vector *tau, *diag, *qtf, *newton, *gradient, *x_trial, *f_trial,
-   *df, *sdiag, *rptdx, *w, *work1;
-  gsl_permutation *perm;
+  const size_t nb = GSL_MIN (LM_QR_NB, p); /* block size of the QR decomposition */
 
-  J = gsl_matrix_alloc (n, p);
+  /* the state is zero-initialized, and on failure gsl_multifit_fdfsolver_alloc()
+   * frees it with lmder_free(), which frees the members allocated so far */
 
-  if (J == 0)
+  state->J = gsl_matrix_alloc (n, p);
+  if (state->J == 0)
     {
       GSL_ERROR ("failed to allocate space for J", GSL_ENOMEM);
     }
 
-  state->J = J;
-
-  r = gsl_matrix_alloc (n, p);
-
-  if (r == 0)
+  state->r = gsl_matrix_alloc (n, p);
+  if (state->r == 0)
     {
       GSL_ERROR ("failed to allocate space for r", GSL_ENOMEM);
     }
 
-  state->r = r;
-
-  tau = gsl_vector_calloc (GSL_MIN(n, p));
-
-  if (tau == 0)
+  state->T = gsl_matrix_calloc (nb, p);
+  if (state->T == 0)
     {
-      gsl_matrix_free (r);
-
-      GSL_ERROR ("failed to allocate space for tau", GSL_ENOMEM);
+      GSL_ERROR ("failed to allocate space for T", GSL_ENOMEM);
     }
 
-  state->tau = tau;
-
-  diag = gsl_vector_calloc (p);
-
-  if (diag == 0)
+  state->workQ = gsl_matrix_alloc (nb + 3, p);
+  if (state->workQ == 0)
     {
-      gsl_matrix_free (r);
-      gsl_vector_free (tau);
+      GSL_ERROR ("failed to allocate space for workQ", GSL_ENOMEM);
+    }
 
+  state->diag = gsl_vector_calloc (p);
+  if (state->diag == 0)
+    {
       GSL_ERROR ("failed to allocate space for diag", GSL_ENOMEM);
     }
 
-  state->diag = diag;
-
-  qtf = gsl_vector_calloc (n);
-
-  if (qtf == 0)
+  state->qtf = gsl_vector_calloc (n);
+  if (state->qtf == 0)
     {
-      gsl_matrix_free (r);
-      gsl_vector_free (tau);
-      gsl_vector_free (diag);
-
       GSL_ERROR ("failed to allocate space for qtf", GSL_ENOMEM);
     }
 
-  state->qtf = qtf;
-
-  newton = gsl_vector_calloc (p);
-
-  if (newton == 0)
+  state->newton = gsl_vector_calloc (p);
+  if (state->newton == 0)
     {
-      gsl_matrix_free (r);
-      gsl_vector_free (tau);
-      gsl_vector_free (diag);
-      gsl_vector_free (qtf);
-
       GSL_ERROR ("failed to allocate space for newton", GSL_ENOMEM);
     }
 
-  state->newton = newton;
-
-  gradient = gsl_vector_calloc (p);
-
-  if (gradient == 0)
+  state->gradient = gsl_vector_calloc (p);
+  if (state->gradient == 0)
     {
-      gsl_matrix_free (r);
-      gsl_vector_free (tau);
-      gsl_vector_free (diag);
-      gsl_vector_free (qtf);
-      gsl_vector_free (newton);
-
       GSL_ERROR ("failed to allocate space for gradient", GSL_ENOMEM);
     }
 
-  state->gradient = gradient;
-
-  x_trial = gsl_vector_calloc (p);
-
-  if (x_trial == 0)
+  state->x_trial = gsl_vector_calloc (p);
+  if (state->x_trial == 0)
     {
-      gsl_matrix_free (r);
-      gsl_vector_free (tau);
-      gsl_vector_free (diag);
-      gsl_vector_free (qtf);
-      gsl_vector_free (newton);
-      gsl_vector_free (gradient);
-
       GSL_ERROR ("failed to allocate space for x_trial", GSL_ENOMEM);
     }
 
-  state->x_trial = x_trial;
-
-  f_trial = gsl_vector_calloc (n);
-
-  if (f_trial == 0)
+  state->f_trial = gsl_vector_calloc (n);
+  if (state->f_trial == 0)
     {
-      gsl_matrix_free (r);
-      gsl_vector_free (tau);
-      gsl_vector_free (diag);
-      gsl_vector_free (qtf);
-      gsl_vector_free (newton);
-      gsl_vector_free (gradient);
-      gsl_vector_free (x_trial);
-
       GSL_ERROR ("failed to allocate space for f_trial", GSL_ENOMEM);
     }
 
-  state->f_trial = f_trial;
-
-  df = gsl_vector_calloc (n);
-
-  if (df == 0)
+  state->df = gsl_vector_calloc (n);
+  if (state->df == 0)
     {
-      gsl_matrix_free (r);
-      gsl_vector_free (tau);
-      gsl_vector_free (diag);
-      gsl_vector_free (qtf);
-      gsl_vector_free (newton);
-      gsl_vector_free (gradient);
-      gsl_vector_free (x_trial);
-      gsl_vector_free (f_trial);
-
       GSL_ERROR ("failed to allocate space for df", GSL_ENOMEM);
     }
 
-  state->df = df;
-
-  sdiag = gsl_vector_calloc (p);
-
-  if (sdiag == 0)
+  state->sdiag = gsl_vector_calloc (p);
+  if (state->sdiag == 0)
     {
-      gsl_matrix_free (r);
-      gsl_vector_free (tau);
-      gsl_vector_free (diag);
-      gsl_vector_free (qtf);
-      gsl_vector_free (newton);
-      gsl_vector_free (gradient);
-      gsl_vector_free (x_trial);
-      gsl_vector_free (f_trial);
-      gsl_vector_free (df);
-
       GSL_ERROR ("failed to allocate space for sdiag", GSL_ENOMEM);
     }
 
-  state->sdiag = sdiag;
-
-
-  rptdx = gsl_vector_calloc (n);
-
-  if (rptdx == 0)
+  state->rptdx = gsl_vector_calloc (n);
+  if (state->rptdx == 0)
     {
-      gsl_matrix_free (r);
-      gsl_vector_free (tau);
-      gsl_vector_free (diag);
-      gsl_vector_free (qtf);
-      gsl_vector_free (newton);
-      gsl_vector_free (gradient);
-      gsl_vector_free (x_trial);
-      gsl_vector_free (f_trial);
-      gsl_vector_free (df);
-      gsl_vector_free (sdiag);
-
       GSL_ERROR ("failed to allocate space for rptdx", GSL_ENOMEM);
     }
 
-  state->rptdx = rptdx;
-
-  w = gsl_vector_calloc (n);
-
-  if (w == 0)
+  state->w = gsl_vector_calloc (n);
+  if (state->w == 0)
     {
-      gsl_matrix_free (r);
-      gsl_vector_free (tau);
-      gsl_vector_free (diag);
-      gsl_vector_free (qtf);
-      gsl_vector_free (newton);
-      gsl_vector_free (gradient);
-      gsl_vector_free (x_trial);
-      gsl_vector_free (f_trial);
-      gsl_vector_free (df);
-      gsl_vector_free (sdiag);
-      gsl_vector_free (rptdx);
-
       GSL_ERROR ("failed to allocate space for w", GSL_ENOMEM);
     }
 
-  state->w = w;
-
-  work1 = gsl_vector_calloc (p);
-
-  if (work1 == 0)
+  state->work1 = gsl_vector_calloc (p);
+  if (state->work1 == 0)
     {
-      gsl_matrix_free (r);
-      gsl_vector_free (tau);
-      gsl_vector_free (diag);
-      gsl_vector_free (qtf);
-      gsl_vector_free (newton);
-      gsl_vector_free (gradient);
-      gsl_vector_free (x_trial);
-      gsl_vector_free (f_trial);
-      gsl_vector_free (df);
-      gsl_vector_free (sdiag);
-      gsl_vector_free (rptdx);
-      gsl_vector_free (w);
-
       GSL_ERROR ("failed to allocate space for work1", GSL_ENOMEM);
     }
 
-  state->work1 = work1;
-
-  perm = gsl_permutation_calloc (p);
-
-  if (perm == 0)
+  state->perm = gsl_permutation_calloc (p);
+  if (state->perm == 0)
     {
-      gsl_matrix_free (r);
-      gsl_vector_free (tau);
-      gsl_vector_free (diag);
-      gsl_vector_free (qtf);
-      gsl_vector_free (newton);
-      gsl_vector_free (gradient);
-      gsl_vector_free (x_trial);
-      gsl_vector_free (f_trial);
-      gsl_vector_free (df);
-      gsl_vector_free (sdiag);
-      gsl_vector_free (rptdx);
-      gsl_vector_free (w);
-      gsl_vector_free (work1);
-
       GSL_ERROR ("failed to allocate space for perm", GSL_ENOMEM);
     }
-
-  state->perm = perm;
 
   return GSL_SUCCESS;
 }
@@ -419,8 +279,11 @@ lmder_free (void *vstate)
   if (state->diag)
     gsl_vector_free (state->diag);
 
-  if (state->tau)
-    gsl_vector_free (state->tau);
+  if (state->workQ)
+    gsl_matrix_free (state->workQ);
+
+  if (state->T)
+    gsl_matrix_free (state->T);
 
   if (state->r)
     gsl_matrix_free (state->r);

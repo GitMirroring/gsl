@@ -5,7 +5,7 @@ set (void *vstate, const gsl_vector * swts, gsl_multifit_function_fdf * fdf,
   lmder_state_t *state = (lmder_state_t *) vstate;
 
   gsl_matrix *r = state->r;
-  gsl_vector *tau = state->tau;
+  gsl_matrix *T = state->T;
   gsl_vector *qtf = state->qtf;
   gsl_vector *diag = state->diag;
   gsl_vector *work1 = state->work1;
@@ -61,11 +61,16 @@ set (void *vstate, const gsl_vector * swts, gsl_multifit_function_fdf * fdf,
   state->delta = compute_delta (diag, x);
 
   /* Factorize J = Q R P^T */
-  gsl_linalg_QRPT_decomp (r, tau, perm, &signum, work1);
+  {
+    int status = gsl_linalg_QRPT_decomp_r (r, T, perm, &signum, state->workQ);
+
+    if (status)
+      return status;
+  }
 
   /* compute qtf = Q^T f */
   gsl_vector_memcpy (qtf, f);
-  gsl_linalg_QR_QTvec (r, tau, qtf);
+  gsl_linalg_QR_QTvec_r (r, T, qtf, work1);
 
   gsl_vector_set_zero (state->rptdx);
   gsl_vector_set_zero (state->w);
@@ -77,7 +82,7 @@ set (void *vstate, const gsl_vector * swts, gsl_multifit_function_fdf * fdf,
 #ifdef DEBUG
   printf("r = "); gsl_matrix_fprintf(stdout, r, "%g");
   printf("perm = "); gsl_permutation_fprintf(stdout, perm, "%d");
-  printf("tau = "); gsl_vector_fprintf(stdout, tau, "%g");
+  printf("T = "); gsl_matrix_fprintf(stdout, T, "%g");
 #endif
 
   return GSL_SUCCESS;

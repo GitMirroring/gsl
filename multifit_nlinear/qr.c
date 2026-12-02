@@ -47,11 +47,15 @@
 #include "common.c"
 #include "qrsolv.c"
 
+/* block size of the QR decomposition (gsl_linalg_QRPT_decomp_r) */
+#define QR_NB 32
+
 typedef struct
 {
   size_t p;
   gsl_matrix *QR;            /* QR factorization of J */
-  gsl_vector *tau_Q;         /* Householder scalars for Q */
+  gsl_matrix *TQ;            /* block reflector of Q, nb-by-p */
+  gsl_matrix *workQ;         /* workspace of QRPT_decomp_r, (nb+3)-by-p */
   gsl_matrix *T;             /* workspace matrix for qrsolv, p-by-p */
   gsl_permutation *perm;     /* permutation matrix */
   size_t rank;               /* rank of J */
@@ -73,9 +77,10 @@ static void *
 qr_alloc (const size_t n, const size_t p)
 {
   qr_state_t *state;
+  const size_t nb = GSL_MIN(QR_NB, p); /* block size of the QR decomposition */
 
   (void)n;
-  
+
   state = calloc(1, sizeof(qr_state_t));
   if (state == NULL)
     {
@@ -88,11 +93,16 @@ qr_alloc (const size_t n, const size_t p)
       GSL_ERROR_NULL ("failed to allocate space for QR", GSL_ENOMEM);
     }
 
-  state->tau_Q = gsl_vector_alloc(p);
-  if (state->tau_Q == NULL)
+  state->TQ = gsl_matrix_alloc(nb, p);
+  if (state->TQ == NULL)
     {
-      GSL_ERROR_NULL ("failed to allocate space for tau_Q",
-                      GSL_ENOMEM);
+      GSL_ERROR_NULL ("failed to allocate space for TQ", GSL_ENOMEM);
+    }
+
+  state->workQ = gsl_matrix_alloc(nb + 3, p);
+  if (state->workQ == NULL)
+    {
+      GSL_ERROR_NULL ("failed to allocate space for workQ", GSL_ENOMEM);
     }
 
   state->T = gsl_matrix_alloc(p, p);
@@ -158,8 +168,11 @@ qr_free(void *vstate)
   if (state->QR)
     gsl_matrix_free(state->QR);
 
-  if (state->tau_Q)
-    gsl_vector_free(state->tau_Q);
+  if (state->TQ)
+    gsl_matrix_free(state->TQ);
+
+  if (state->workQ)
+    gsl_matrix_free(state->workQ);
 
   if (state->T)
     gsl_matrix_free(state->T);
@@ -194,12 +207,11 @@ qr_init(const void * vtrust_state, void * vstate)
   qr_state_t *state = (qr_state_t *) vstate;
   int signum;
 
-  /* perform QR decomposition of J */
+  /* perform QR decomposition of J (Level 3 BLAS, no allocation) */
   gsl_matrix_memcpy(state->QR, trust_state->J);
-  gsl_linalg_QRPT_decomp(state->QR, state->tau_Q, state->perm,
-                         &signum, state->workp);
 
-  return GSL_SUCCESS;
+  return gsl_linalg_QRPT_decomp_r(state->QR, state->TQ, state->perm,
+                                  &signum, state->workQ);
 }
 
 static int
@@ -229,8 +241,9 @@ qr_solve(const gsl_vector * f, gsl_vector *x,
        * with an attempt to identify rank deficiency in J
        */
       size_t rank = gsl_linalg_QRPT_rank(state->QR, -1.0);
-      status = gsl_linalg_QRPT_lssolve2(state->QR, state->tau_Q, state->perm,
-                                        f, rank, x, state->residual);
+      status = gsl_linalg_QRPT_lssolve2_r(state->QR, state->TQ, state->perm,
+                                          f, rank, x, state->residual,
+                                          state->workp);
     }
   else
     {
@@ -249,7 +262,7 @@ qr_solve(const gsl_vector * f, gsl_vector *x,
 
       /* compute qtf = Q^T f */
       gsl_vector_memcpy(state->qtf, f);
-      gsl_linalg_QR_QTvec(state->QR, state->tau_Q, state->qtf);
+      gsl_linalg_QR_QTvec_r(state->QR, state->TQ, state->qtf, state->workp);
 
       status = qrsolv(state->QR, state->perm, sqrt_mu, trust_state->diag,
                       state->qtf, state->T, x, state->workn);

@@ -963,7 +963,11 @@ This basic solution is not guaranteed to be the minimum norm solution unless
    :data:`N`; it is no longer used, and is kept for compatibility.
 
    This function calls :func:`gsl_linalg_QRPT_decomp_r` with an internally
-   allocated workspace, and stores the diagonal of its block reflector in :data:`tau`.
+   allocated workspace (:math:`O(n_b N)` elements, :math:`n_b = 32`), and stores the
+   diagonal of its block reflector in :data:`tau`. It returns :macro:`GSL_ENOMEM` if
+   the allocation fails. To avoid the allocation, for example when a matrix is
+   factorized repeatedly, use :func:`gsl_linalg_QRPT_decomp_r` with a preallocated
+   workspace.
 
 .. function:: int gsl_linalg_QRPT_decomp_r (gsl_matrix * A, gsl_matrix * T, gsl_permutation * p, int * signum, gsl_matrix * work)
 
@@ -993,7 +997,9 @@ This basic solution is not guaranteed to be the minimum norm solution unless
 
    This function factorizes the matrix :data:`A` into the decomposition
    :math:`A = Q R P^T` without modifying :data:`A` itself and storing the
-   output in the separate matrices :data:`q` and :data:`r`.
+   output in the separate matrices :data:`q` and :data:`r`. Like
+   :func:`gsl_linalg_QRPT_decomp`, it allocates a workspace internally and
+   returns :macro:`GSL_ENOMEM` if this fails.
 
 .. function:: int gsl_linalg_QRPT_solve (const gsl_matrix * QR, const gsl_vector * tau, const gsl_permutation * p, const gsl_vector * b, gsl_vector * x)
 
@@ -1498,7 +1504,7 @@ values of :math:`\lambda` using QR factorizations of the left hand side matrix.
    :data:`Q`, :data:`R`, and :data:`Z`, where :data:`Q` is :math:`M`-by-:math:`M`,
    :data:`R` is :math:`M`-by-:math:`N`, and :data:`Z` is :math:`N`-by-:math:`N`.
    :math:`Q` and :math:`Z` are formed with Level 3 BLAS, using small workspaces which
-   are allocated internally.
+   are allocated internally; :macro:`GSL_ENOMEM` is returned if this fails.
 
 .. function:: int gsl_linalg_COD_matZ (const gsl_matrix * QRZT, const gsl_vector * tau_Z, const size_t rank, gsl_matrix * A, gsl_vector * work)
 
@@ -1507,7 +1513,8 @@ values of :math:`\lambda` using QR factorizations of the left hand side matrix.
    (:data:`QRZT`, :data:`tau_Z`, :data:`rank`). :data:`A` must have :math:`N` columns but may
    have any number of rows. The vector :data:`work` of length :math:`M` (the number of rows of :data:`A`)
    is no longer used, and is kept for compatibility; the reflectors are applied in blocks with Level 3 BLAS,
-   with a workspace of :math:`(M+32) \times 32` elements which is allocated internally.
+   with a workspace of :math:`(M+32) \times 32` elements which is allocated internally;
+   :macro:`GSL_ENOMEM` is returned if the allocation fails.
 
 .. index:: SVD, singular value decomposition
 
@@ -1576,7 +1583,10 @@ solution of an underdetermined system.
    matrix :data:`V` contains the elements of :math:`V` in untransposed
    form. To form the product :math:`U S V^T` it is necessary to take the
    transpose of :data:`V`.  A workspace of length :data:`N` is required in
-   :data:`work`.
+   :data:`work`. Further workspace for the bidiagonalization (and, for
+   :math:`M \ge 1.3 N` and :math:`N \ge 48`, the matrix :data:`X` of
+   :func:`gsl_linalg_SV_decomp_mod`) is allocated internally, and
+   :macro:`GSL_ENOMEM` is returned if this fails.
 
    This routine uses the Golub-Reinsch SVD algorithm. The bulge of each QR
    step is chased from the larger end of the bidiagonal matrix towards the
@@ -1609,10 +1619,10 @@ solution of an underdetermined system.
    tall matrices (about 4 times for :math:`M = 20 N`). Wide matrices are
    handled through their transpose, which is then tall.
 
-   :func:`gsl_linalg_SV_decomp` uses the same methods, with a workspace which
-   it allocates (for :math:`N \ge 48`; smaller matrices need none). Use this
-   function to avoid the allocation, for example when many matrices of the
-   same size are decomposed, or to choose :math:`nb`.
+   :func:`gsl_linalg_SV_decomp` uses the same methods, with workspace which
+   it allocates. This function allocates no memory. Use it to avoid the
+   allocation, for example when many matrices of the same size are
+   decomposed, or to choose :math:`nb`.
 
 .. function:: int gsl_linalg_complex_SV_decomp (gsl_matrix_complex * A, gsl_matrix_complex * X, gsl_matrix_complex * V, gsl_vector * S, gsl_matrix_complex * work)
 
@@ -1647,7 +1657,9 @@ solution of an underdetermined system.
    It requires the vector :data:`work` of length :data:`N` and the
    :math:`N`-by-:math:`N` matrix :data:`X` as additional working space.
    For :math:`N \ge 48`, a workspace of :math:`32 \times 6 N` elements is allocated
-   internally. :func:`gsl_linalg_SV_decomp` uses the same method for
+   internally, and for :math:`N < 48` the bidiagonalization allocates a workspace
+   (see :func:`gsl_linalg_bidiag_decomp`); :macro:`GSL_ENOMEM` is returned if an
+   allocation fails. :func:`gsl_linalg_SV_decomp` uses the same method for
    :math:`M \ge 1.3 N` (and :math:`N \ge 48`), with an internally allocated
    matrix :data:`X`.
 
@@ -2321,7 +2333,10 @@ and the size of :data:`V` is :math:`N`-by-:math:`N`.
    Householder coefficients are stored in the vectors :data:`tau_U` and
    :data:`tau_V`.  The length of :data:`tau_U` must equal the number of
    elements in the diagonal of :data:`A` and the length of :data:`tau_V` should
-   be one element shorter.
+   be one element shorter. A workspace is allocated internally (:math:`M`
+   elements for :math:`N \le 128`, otherwise :math:`16 (M + N + 2)` elements for
+   the blocked Level 3 BLAS algorithm), and :macro:`GSL_ENOMEM` is returned if
+   the allocation fails.
 
 .. function:: int gsl_linalg_bidiag_unpack (const gsl_matrix * A, const gsl_vector * tau_U, gsl_matrix * U, const gsl_vector * tau_V, gsl_matrix * V, gsl_vector * diag, gsl_vector * superdiag)
 

@@ -37,6 +37,8 @@ FUNCTION (gsl_matrix, alloc) (const size_t n1, const size_t n2)
 
   if (block == 0)
     {
+      free (m);         /* exception in constructor, avoid memory leak */
+
       GSL_ERROR_VAL ("failed to allocate space for block",
                         GSL_ENOMEM, 0);
     }

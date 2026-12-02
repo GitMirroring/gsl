@@ -6,7 +6,7 @@ iterate (void *vstate, const gsl_vector * swts,
   lmder_state_t *state = (lmder_state_t *) vstate;
 
   gsl_matrix *r = state->r;
-  gsl_vector *tau = state->tau;
+  gsl_matrix *T = state->T;
   gsl_vector *diag = state->diag;
   gsl_vector *qtf = state->qtf;
   gsl_vector *x_trial = state->x_trial;
@@ -205,11 +205,15 @@ lm_iteration:
       /* compute J = Q R P^T and qtf = Q^T f */
       {
         int signum;
+        int status;
 
         gsl_matrix_memcpy(state->J, r);
-        gsl_linalg_QRPT_decomp (r, tau, perm, &signum, work1);
+        status = gsl_linalg_QRPT_decomp_r (r, T, perm, &signum, state->workQ);
+        if (status)
+          return status;
+
         gsl_vector_memcpy (qtf, f);
-        gsl_linalg_QR_QTvec (r, tau, qtf);
+        gsl_linalg_QR_QTvec_r (r, T, qtf, work1);
       }
       
       return GSL_SUCCESS;

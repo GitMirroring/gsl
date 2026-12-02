@@ -72,7 +72,7 @@ static int svd_decomp2_body (gsl_matrix * A, gsl_matrix * X, gsl_matrix * V, gsl
 static int svd_decomp_body (gsl_matrix * A, gsl_matrix * V, gsl_vector * S,
                       gsl_vector * work);
 static int svd_decomp_tall (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_vector * f,
-                            gsl_matrix * work);
+                            gsl_matrix * work, const int blocked);
 static int svd_bidiag_blocked (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_vector * f,
                                gsl_matrix * work);
 static int svd_values_onestage (gsl_matrix * A, gsl_matrix * B, gsl_matrix * C, gsl_vector * S,
@@ -702,7 +702,7 @@ svd_decomp_body (gsl_matrix * A, gsl_matrix * V, gsl_vector * S,
       /* small matrices: U and V are formed one Householder transformation at a time */
       gsl_vector_view f = gsl_vector_subvector (work, 0, N - 1);
 
-      return svd_decomp_tall (A, V, S, &f.vector, NULL);
+      return svd_decomp_tall (A, V, S, &f.vector, NULL, 0);
     }
   else if (M >= SVD_QR_RATIO * N)
     {
@@ -787,19 +787,14 @@ svd_decomp2_body (gsl_matrix * A, gsl_matrix * X, gsl_matrix * V, gsl_vector * S
       svd_column (A, V, S);
       return GSL_SUCCESS;
     }
-  else if (N < SVD_BLOCK_MIN)
-    {
-      gsl_vector_view f = gsl_matrix_subrow (work, 0, 0, N - 1);
-
-      return svd_decomp_tall (A, V, S, &f.vector, NULL);
-    }
   else
     {
       /* the superdiagonal: the last N elements of the first row of the
-         workspace (svd_bidiag_blocked() uses the others) */
+         workspace (the bidiagonalization uses the others); small matrices
+         are reduced one Householder transformation at a time */
       gsl_vector_view f = gsl_matrix_subrow (work, 0, work->size2 - N, N - 1);
 
-      return svd_decomp_tall (A, V, S, &f.vector, work);
+      return svd_decomp_tall (A, V, S, &f.vector, work, N >= SVD_BLOCK_MIN);
     }
 }
 
@@ -1363,14 +1358,19 @@ gsl_linalg_SV_decomp2())
 Inputs: A    - M-by-N matrix; on output, U
         V    - (output) N-by-N matrix V
         S    - (output) singular values in decreasing order
-        f    - workspace, length N-1
-        work - workspace of svd_bidiag_blocked(), or NULL: U and V are then
-               formed one Householder transformation at a time
-               (gsl_linalg_bidiag_unpack2())
+        f    - workspace, length N-1; if work is not NULL, it must not
+               overlap the first M elements of the first row of work
+        work - workspace of gsl_linalg_SV_decomp2(), or NULL: the
+               bidiagonalization then allocates its workspace
+               (gsl_linalg_bidiag_decomp())
+        blocked - if work is not NULL: 1 to form U and V with Level 3 BLAS
+                  (svd_bidiag_blocked()), 0 to form them one Householder
+                  transformation at a time (gsl_linalg_bidiag_unpack2())
 */
 
 static int
-svd_decomp_tall (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_vector * f, gsl_matrix * work)
+svd_decomp_tall (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_vector * f, gsl_matrix * work,
+                 const int blocked)
 {
   const size_t N = A->size2;
   int status;
@@ -1380,6 +1380,16 @@ svd_decomp_tall (gsl_matrix * A, gsl_matrix * V, gsl_vector * S, gsl_vector * f,
   if (work == NULL)
     {
       status = gsl_linalg_bidiag_decomp (A, S, f);
+      if (status)
+        return status;
+
+      status = gsl_linalg_bidiag_unpack2 (A, S, f, V);
+    }
+  else if (!blocked)
+    {
+      /* no allocation: for N <= 128, gsl_linalg_bidiag_decomp2() is unblocked
+         and uses the first M elements of the first row of work */
+      status = gsl_linalg_bidiag_decomp2 (A, S, f, work);
       if (status)
         return status;
 

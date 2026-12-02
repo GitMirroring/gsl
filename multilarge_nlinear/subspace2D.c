@@ -118,7 +118,8 @@ typedef struct
   gsl_vector *workn;         /* workspace, length n */
   gsl_matrix *W;             /* orthonormal basis for 2D subspace, p-by-2 */
   gsl_matrix *work_JTJ;      /* D^{-1} J^T J D^{-1}, p-by-p */
-  gsl_vector *tau;           /* Householder scalars */
+  gsl_matrix *TW;            /* block reflector of the QR decomposition of W, K-by-K, K = min(p,2) */
+  gsl_vector *workQ;         /* workspace for applying Q to work_JTJ, length 2*p */
   gsl_vector *subg;          /* subspace gradient = W^T g, 2-by-1 */
   gsl_matrix *subB;          /* subspace Hessian = W^T B W, 2-by-2 */
   gsl_permutation *perm;     /* permutation matrix */
@@ -208,10 +209,16 @@ subspace2D_alloc (const void * params, const size_t n, const size_t p)
       GSL_ERROR_NULL ("failed to allocate space for work_JTJ", GSL_ENOMEM);
     }
 
-  state->tau = gsl_vector_alloc(2);
-  if (state->tau == NULL)
+  state->TW = gsl_matrix_alloc(GSL_MIN(p, 2), GSL_MIN(p, 2));
+  if (state->TW == NULL)
     {
-      GSL_ERROR_NULL ("failed to allocate space for tau", GSL_ENOMEM);
+      GSL_ERROR_NULL ("failed to allocate space for TW", GSL_ENOMEM);
+    }
+
+  state->workQ = gsl_vector_alloc(2 * p);
+  if (state->workQ == NULL)
+    {
+      GSL_ERROR_NULL ("failed to allocate space for workQ", GSL_ENOMEM);
     }
 
   state->subg = gsl_vector_alloc(2);
@@ -272,8 +279,11 @@ subspace2D_free(void *vstate)
   if (state->work_JTJ)
     gsl_matrix_free(state->work_JTJ);
 
-  if (state->tau)
-    gsl_vector_free(state->tau);
+  if (state->TW)
+    gsl_matrix_free(state->TW);
+
+  if (state->workQ)
+    gsl_vector_free(state->workQ);
 
   if (state->subg)
     gsl_vector_free(state->subg);
@@ -333,8 +343,8 @@ subspace2D_preloop(const void * vtrust_state, void * vstate)
     (const gsl_multilarge_nlinear_trust_state *) vtrust_state;
   subspace2D_state_t *state = (subspace2D_state_t *) vstate;
   gsl_vector_view v;
-  double work_data[2];
-  gsl_vector_view work = gsl_vector_view_array(work_data, 2);
+  double work_data[10];      /* workspace of QRPT_decomp_r, (K+3)-by-2, K = min(p,2) */
+  gsl_matrix_view work = gsl_matrix_view_array(work_data, GSL_MIN(state->p, 2) + 3, 2);
   int signum;
 
   /* calculate Gauss-Newton step */
@@ -371,7 +381,9 @@ subspace2D_preloop(const void * vtrust_state, void * vstate)
 
   /* use a rank revealing QR decomposition in case dx_sd and dx_gn
    * are parallel */
-  gsl_linalg_QRPT_decomp(state->W, state->tau, state->perm, &signum, &work.vector);
+  status = gsl_linalg_QRPT_decomp_r(state->W, state->TW, state->perm, &signum, &work.matrix);
+  if (status)
+    return status;
 
   /* check for parallel dx_sd, dx_gn, in which case rank will be 1 */
   state->rank = gsl_linalg_QRPT_rank(state->W, -1.0);
@@ -386,11 +398,15 @@ subspace2D_preloop(const void * vtrust_state, void * vstate)
       const size_t p = state->p;
       size_t i, j;
       double B00, B10, B11, g0, g1;
+      double work2_data[2];
+      gsl_vector_view work2 = gsl_vector_view_array(work2_data, 2);
+      gsl_matrix_view work_p2 = gsl_matrix_view_vector(state->workQ, p, 2);
+      gsl_matrix_view work_2p = gsl_matrix_view_vector(state->workQ, 2, p);
 
       /* compute subg */
       gsl_vector_memcpy(state->workp1, trust_state->g);
       gsl_vector_div(state->workp1, trust_state->diag);
-      gsl_linalg_QR_QTvec(state->W, state->tau, state->workp1);
+      gsl_linalg_QR_QTvec_r(state->W, state->TW, state->workp1, &work2.vector);
 
       g0 = gsl_vector_get(state->workp1, 0);
       g1 = gsl_vector_get(state->workp1, 1);
@@ -417,8 +433,8 @@ subspace2D_preloop(const void * vtrust_state, void * vstate)
       gsl_matrix_transpose_tricpy(CblasLower, CblasUnit, state->work_JTJ, state->work_JTJ);
 
       /* compute work_JTJ = Q^T D^{-1} J^T J D^{-1} Q */
-      gsl_linalg_QR_matQ(state->W, state->tau, state->work_JTJ);
-      gsl_linalg_QR_QTmat(state->W, state->tau, state->work_JTJ);
+      gsl_linalg_QR_matQ_r(state->W, state->TW, state->work_JTJ, &work_p2.matrix);
+      gsl_linalg_QR_QTmat_r(state->W, state->TW, state->work_JTJ, &work_2p.matrix);
 
 #if 0
       /* compute subB = Q^T D^{-1} J^T J D^{-1} Q */
@@ -556,6 +572,9 @@ subspace2D_step(const void * vtrust_state, const double delta,
             }
           else
             {
+              double work2_data[2];
+              gsl_vector_view work2 = gsl_vector_view_array(work2_data, 2);
+
               /* compute x which minimizes objective function */
               subspace2D_solution(z[2*mini], &x.vector, state);
 
@@ -563,7 +582,7 @@ subspace2D_step(const void * vtrust_state, const double delta,
               gsl_vector_set_zero(dx);
               gsl_vector_set(dx, 0, gsl_vector_get(&x.vector, 0));
               gsl_vector_set(dx, 1, gsl_vector_get(&x.vector, 1));
-              gsl_linalg_QR_Qvec(state->W, state->tau, dx);
+              gsl_linalg_QR_Qvec_r(state->W, state->TW, dx, &work2.vector);
 
               /* compute final dx by multiplying by D^{-1} */
               gsl_vector_div(dx, trust_state->diag);
