@@ -1725,6 +1725,18 @@ solution of an underdetermined system.
    system is solved in the least squares sense, returning the solution
    :data:`x` which minimizes :math:`||A x - b||_2`.
 
+.. function:: int gsl_linalg_complex_SV_solve (const gsl_matrix_complex * U, const gsl_matrix_complex * V, const gsl_vector * S, const gsl_vector_complex * b, gsl_vector_complex * x)
+
+   This function solves the complex system :math:`A x = b`, as
+   :func:`gsl_linalg_SV_solve`, using the singular value decomposition
+   :math:`A = U S V^{\dagger}` computed previously with
+   :func:`gsl_linalg_complex_SV_decomp`: :math:`x = V S^{+} U^{\dagger} b`,
+   where :math:`S^{+}` inverts the nonzero singular values and leaves the
+   zero ones at zero. If singular values below a tolerance are set to zero
+   before calling this function, :data:`x` is the least squares solution of
+   minimum norm for the matrix of that rank. Systems with :math:`M < N` are
+   handled as by :func:`gsl_linalg_complex_SV_decomp`.
+
 .. function:: int gsl_linalg_SV_solve2 (const double tol, const gsl_matrix * U, const gsl_matrix * V, const gsl_vector * S, const gsl_vector * b, gsl_vector * x, gsl_vector * work)
 
    This function solves the system :math:`A x = b` using the singular value

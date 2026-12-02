@@ -1237,6 +1237,164 @@ test_SV_graded(void)
  * orthogonality below about 1e-300 and the iteration failed for
  * subnormal elements)
  */
+/*
+ * gsl_linalg_complex_SV_solve(): for A of size M-by-N with the given rank
+ * (full rank, wide, rank deficient), solve with the SVD after setting the
+ * singular values below 1e-10 s_0 to zero, and check that x is a least
+ * squares solution (A^H (b - A x) = 0) of minimum norm (no component in
+ * the null space of A: V_i^H x = 0 for S_i = 0); for a consistent system
+ * also A x = b
+ */
+static int
+test_SVc_solve_eps(const size_t M, const size_t N, const size_t rank, gsl_rng * r)
+{
+  int s = 0;
+  const size_t K = GSL_MIN(M, N);
+  const double eps = 1.0e3 * GSL_DBL_EPSILON;
+  gsl_matrix_complex * A = gsl_matrix_complex_alloc(M, N);
+  gsl_matrix_complex * U = gsl_matrix_complex_alloc(M, N);
+  gsl_matrix_complex * V = gsl_matrix_complex_alloc(N, N);
+  gsl_matrix_complex * work = gsl_matrix_complex_alloc(4, 2 * GSL_MAX(M, N) + 4 * K);
+  gsl_vector * S = gsl_vector_alloc(N);
+  gsl_vector_complex * b = gsl_vector_complex_alloc(M);
+  gsl_vector_complex * x = gsl_vector_complex_alloc(N);
+  gsl_vector_complex * res = gsl_vector_complex_alloc(M);
+  gsl_vector_complex * g = gsl_vector_complex_alloc(N);
+  double anorm, bnorm, xnorm, e;
+  size_t i;
+
+  if (rank < K)
+    {
+      gsl_matrix_complex * B = gsl_matrix_complex_alloc(M, rank);
+      gsl_matrix_complex * C = gsl_matrix_complex_alloc(rank, N);
+
+      create_random_complex_matrix(B, r);
+      create_random_complex_matrix(C, r);
+      gsl_blas_zgemm(CblasNoTrans, CblasNoTrans, GSL_COMPLEX_ONE, B, C, GSL_COMPLEX_ZERO, A);
+
+      gsl_matrix_complex_free(B);
+      gsl_matrix_complex_free(C);
+    }
+  else
+    create_random_complex_matrix(A, r);
+
+  create_random_complex_vector(b, r);
+
+  gsl_matrix_complex_memcpy(U, A);
+  s += gsl_linalg_complex_SV_decomp(U, NULL, V, S, work);
+
+  for (i = 0; i < N; ++i)
+    {
+      if (gsl_vector_get(S, i) <= 1.0e-10 * gsl_vector_get(S, 0))
+        gsl_vector_set(S, i, 0.0);
+    }
+
+  s += gsl_linalg_complex_SV_solve(U, V, S, b, x);
+
+  anorm = gsl_vector_get(S, 0);
+  bnorm = gsl_blas_dznrm2(b);
+  xnorm = gsl_blas_dznrm2(x);
+
+  /* res = b - A x, g = A^H res */
+  gsl_vector_complex_memcpy(res, b);
+  gsl_blas_zgemv(CblasNoTrans, gsl_complex_rect(-1.0, 0.0), A, x, GSL_COMPLEX_ONE, res);
+  gsl_blas_zgemv(CblasConjTrans, GSL_COMPLEX_ONE, A, res, GSL_COMPLEX_ZERO, g);
+
+  e = gsl_blas_dznrm2(g) / (anorm * (anorm * xnorm + bnorm));
+  gsl_test(!(e < eps), "complex SV_solve M=%lu N=%lu rank=%lu: |A^H (b - A x)| = %g",
+           (unsigned long) M, (unsigned long) N, (unsigned long) rank, e);
+  s += !(e < eps);
+
+  /* consistent system: full row rank */
+  if (rank == M)
+    {
+      e = gsl_blas_dznrm2(res) / (anorm * xnorm + bnorm);
+      gsl_test(!(e < eps), "complex SV_solve M=%lu N=%lu rank=%lu: |b - A x| = %g",
+               (unsigned long) M, (unsigned long) N, (unsigned long) rank, e);
+      s += !(e < eps);
+    }
+
+  /* minimum norm: no component along the null space of A */
+  e = 0.0;
+  for (i = 0; i < N; ++i)
+    {
+      if (gsl_vector_get(S, i) == 0.0)
+        {
+          gsl_vector_complex_const_view vi = gsl_matrix_complex_const_column(V, i);
+          gsl_complex d;
+
+          gsl_blas_zdotc(&vi.vector, x, &d);
+          e = GSL_MAX(e, gsl_complex_abs(d));
+        }
+    }
+
+  e /= (xnorm > 0.0) ? xnorm : 1.0;
+  gsl_test(!(e < eps), "complex SV_solve M=%lu N=%lu rank=%lu: null space component %g",
+           (unsigned long) M, (unsigned long) N, (unsigned long) rank, e);
+  s += !(e < eps);
+
+  gsl_matrix_complex_free(A);
+  gsl_matrix_complex_free(U);
+  gsl_matrix_complex_free(V);
+  gsl_matrix_complex_free(work);
+  gsl_vector_free(S);
+  gsl_vector_complex_free(b);
+  gsl_vector_complex_free(x);
+  gsl_vector_complex_free(res);
+  gsl_vector_complex_free(g);
+
+  return s;
+}
+
+static int
+test_SVc_solve(gsl_rng * r)
+{
+  int s = 0;
+
+  /* full rank: square, tall (QR first for M >= 1.3 N, N >= 48), wide */
+  s += test_SVc_solve_eps(1, 1, 1, r);
+  s += test_SVc_solve_eps(7, 7, 7, r);
+  s += test_SVc_solve_eps(20, 9, 9, r);
+  s += test_SVc_solve_eps(90, 50, 50, r);
+  s += test_SVc_solve_eps(1, 4, 1, r);
+  s += test_SVc_solve_eps(6, 15, 6, r);
+
+  /* rank deficient */
+  s += test_SVc_solve_eps(12, 8, 5, r);
+  s += test_SVc_solve_eps(8, 8, 3, r);
+  s += test_SVc_solve_eps(5, 11, 2, r);
+
+  /* errors */
+  {
+    gsl_matrix_complex * U = gsl_matrix_complex_alloc(4, 3);
+    gsl_matrix_complex * V = gsl_matrix_complex_alloc(3, 3);
+    gsl_matrix_complex * V2 = gsl_matrix_complex_alloc(3, 2);
+    gsl_vector * S = gsl_vector_alloc(3);
+    gsl_vector_complex * b = gsl_vector_complex_alloc(4);
+    gsl_vector_complex * b3 = gsl_vector_complex_alloc(3);
+    gsl_vector_complex * x = gsl_vector_complex_alloc(3);
+    gsl_vector_complex * x2 = gsl_vector_complex_alloc(2);
+    gsl_error_handler_t * old = gsl_set_error_handler_off();
+
+    gsl_test_int(gsl_linalg_complex_SV_solve(U, V, S, b3, x), GSL_EBADLEN, "complex SV_solve b length");
+    gsl_test_int(gsl_linalg_complex_SV_solve(U, V2, S, b, x), GSL_ENOTSQR, "complex SV_solve V not square");
+    gsl_test_int(gsl_linalg_complex_SV_solve(U, V, S, b, x2), GSL_EBADLEN, "complex SV_solve x length");
+
+    gsl_set_error_handler(old);
+
+    gsl_matrix_complex_free(U);
+    gsl_matrix_complex_free(V);
+    gsl_matrix_complex_free(V2);
+    gsl_vector_free(S);
+    gsl_vector_complex_free(b);
+    gsl_vector_complex_free(b3);
+    gsl_vector_complex_free(x);
+    gsl_vector_complex_free(x2);
+  }
+
+  return s;
+}
+
 static int
 test_SV_rank_scaled(gsl_rng * r)
 {

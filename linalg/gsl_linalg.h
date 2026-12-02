@@ -216,6 +216,10 @@ int gsl_linalg_SV_decomp2 (gsl_matrix * A, gsl_matrix * X, gsl_matrix * V, gsl_v
 int gsl_linalg_complex_SV_decomp (gsl_matrix_complex * A, gsl_matrix_complex * X, gsl_matrix_complex * V,
                                   gsl_vector * S, gsl_matrix_complex * work);
 
+int gsl_linalg_complex_SV_solve (const gsl_matrix_complex * U, const gsl_matrix_complex * V,
+                                 const gsl_vector * S, const gsl_vector_complex * b,
+                                 gsl_vector_complex * x);
+
 int gsl_linalg_SV_values (gsl_matrix * A, gsl_matrix * B, gsl_matrix * C, gsl_vector * S, gsl_matrix * work);
 
 int gsl_linalg_complex_SV_values (gsl_matrix_complex * A, gsl_matrix_complex * B, gsl_matrix_complex * C,

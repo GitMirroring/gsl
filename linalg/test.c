@@ -3387,6 +3387,7 @@ main(void)
   gsl_test(test_bidiagc_decomp(r),       "Complex bidiagonalization in panels");
   gsl_test(test_SV_decomp2(r),           "SVD with block reflectors");
   gsl_test(test_SVc_decomp(r),           "Complex SVD");
+  gsl_test(test_SVc_solve(r),            "Complex SVD solve");
   gsl_test(test_SVc_values(r),           "Complex SVD singular values only");
   gsl_test(test_bidiag_band(r),          "Reduction to band form (real and complex)");
   gsl_test(test_bidiag_band_decomp(r),   "Bidiagonalization of band matrices (real and complex)");

@@ -189,6 +189,93 @@ gsl_linalg_complex_SV_values (gsl_matrix_complex * A, gsl_matrix_complex * B, gs
   return status;
 }
 
+/*
+gsl_linalg_complex_SV_solve()
+  Solve A x = b, in the least squares sense, with the SVD A = U S V^H of
+gsl_linalg_complex_SV_decomp():
+
+  x = V S^+ U^H b
+
+Only the nonzero singular values are used (S^+ has 1/S_i for S_i != 0 and
+0 otherwise), so x is the least squares solution of minimum norm when
+singular values have been set to zero (e.g. those below a tolerance)
+
+Inputs: U - M-by-N matrix U
+        V - N-by-N matrix V
+        S - singular values, length N
+        b - right hand side, length M
+        x - (output) solution, length N
+
+Return: success/error
+
+Notes:
+1) The complex counterpart of gsl_linalg_SV_solve(), with the same
+arguments; a workspace of length N is allocated
+*/
+
+int
+gsl_linalg_complex_SV_solve (const gsl_matrix_complex * U, const gsl_matrix_complex * V,
+                             const gsl_vector * S, const gsl_vector_complex * b,
+                             gsl_vector_complex * x)
+{
+  if (U->size1 != b->size)
+    {
+      GSL_ERROR ("first dimension of matrix U must match size of vector b", GSL_EBADLEN);
+    }
+  else if (U->size2 != S->size)
+    {
+      GSL_ERROR ("length of vector S must match second dimension of matrix U", GSL_EBADLEN);
+    }
+  else if (V->size1 != V->size2)
+    {
+      GSL_ERROR ("matrix V must be square", GSL_ENOTSQR);
+    }
+  else if (S->size != V->size1)
+    {
+      GSL_ERROR ("length of vector S must match size of matrix V", GSL_EBADLEN);
+    }
+  else if (V->size2 != x->size)
+    {
+      GSL_ERROR ("size of matrix V must match size of vector x", GSL_EBADLEN);
+    }
+  else
+    {
+      const size_t N = U->size2;
+      gsl_vector_complex * w = gsl_vector_complex_alloc (N);
+      size_t i;
+
+      if (w == NULL)
+        {
+          GSL_ERROR ("failed to allocate workspace", GSL_ENOMEM);
+        }
+
+      /* w := S^+ U^H b */
+      gsl_blas_zgemv (CblasConjTrans, GSL_COMPLEX_ONE, U, b, GSL_COMPLEX_ZERO, w);
+
+      for (i = 0; i < N; ++i)
+        {
+          const double si = gsl_vector_get (S, i);
+          gsl_complex * wi = gsl_vector_complex_ptr (w, i);
+
+          if (si != 0.0)
+            {
+              GSL_SET_COMPLEX (wi, GSL_REAL (*wi) / si, GSL_IMAG (*wi) / si);
+            }
+          else
+            {
+              GSL_SET_COMPLEX (wi, 0.0, 0.0);
+            }
+        }
+
+      /* x := V w */
+      gsl_blas_zgemv (CblasNoTrans, GSL_COMPLEX_ONE, V, w, GSL_COMPLEX_ZERO, x);
+
+      gsl_vector_complex_free (w);
+
+      return GSL_SUCCESS;
+    }
+}
+
 /*********************************************************
  *                 INTERNAL ROUTINES                     *
  *********************************************************/
