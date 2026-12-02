@@ -1,5 +1,7 @@
 * What is new in gsl-2.10:
 
+** bug fix #52322 (reported by asulaiman4@bloomberg.net)
+
 ** overhaul of linalg module
    - complex SVD
    - faster real SVD with support for M < N

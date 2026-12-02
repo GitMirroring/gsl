@@ -211,7 +211,10 @@ do not check for overflow or underflow conditions.
 
    These routines computes the power :math:`x^n` for integer :data:`n`.  The
    power is computed efficiently---for example, :math:`x^8` is computed as
-   :math:`((x^2)^2)^2`, requiring only 3 multiplications.  A version of this
+   :math:`((x^2)^2)^2`, requiring only 3 multiplications.  For :math:`x = 0`
+   and :math:`n < 0`, :func:`gsl_pow_int` returns an infinity, of the sign
+   of :math:`x` for odd :data:`n` and positive for even :data:`n`, as the C
+   library function :code:`pow` does.  A version of this
    function which also computes the numerical error in the result is
    available as :func:`gsl_sf_pow_int_e`.
 

@@ -37,8 +37,10 @@
 __BEGIN_DECLS
 
 
-/* Calculate x^n.
- * Does not check for overflow/underflow.
+/* Calculate x^n by repeated squaring.
+ * For x = 0 and n < 0 the result is an infinity (of the sign of x for
+ * odd n, positive for even n) and GSL_EOVRFLW is reported; other
+ * overflow/underflow is not checked.
  */
 int     gsl_sf_pow_int_e(double x, int n, gsl_sf_result * result);
 double  gsl_sf_pow_int(const double x, const int n);

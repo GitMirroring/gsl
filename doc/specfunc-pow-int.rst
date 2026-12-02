@@ -9,11 +9,15 @@ declared in the header file :file:`gsl_sf_pow_int.h`.
 .. function:: double gsl_sf_pow_int (double x, int n)
               int gsl_sf_pow_int_e (double x, int n, gsl_sf_result * result)
 
-   These routines compute the power :math:`x^n` for integer :data:`n`.  The
-   power is computed using the minimum number of multiplications. For
-   example, :math:`x^8` is computed as :math:`((x^2)^2)^2`, requiring only 3
-   multiplications.  For reasons of efficiency, these functions do not
-   check for overflow or underflow conditions. The following is a simple example::
+   These routines compute the power :math:`x^n` for integer :data:`n` by
+   repeated squaring. For example, :math:`x^8` is computed as
+   :math:`((x^2)^2)^2`, requiring only 3 multiplications.  For :math:`x = 0`
+   and :math:`n < 0` they return an infinity, of the sign of :math:`x` for
+   odd :data:`n` and positive for even :data:`n`, and report an overflow
+   with :macro:`GSL_EOVRFLW`, unlike :func:`gsl_pow_int`, which returns the
+   same infinity without an error.  For reasons of efficiency, other
+   overflow or underflow conditions are not checked. The following is a
+   simple example::
 
       #include <gsl/gsl_sf_pow_int.h>
       /* compute 3.0**12 */
