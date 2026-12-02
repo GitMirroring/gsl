@@ -15,6 +15,7 @@
 ./plot_ode.gp
 ./plot_qrng.gp
 ./plot_randist.gp
+./plot_regls.gp
 ./plot_siman.gp
 
 graph -T png < ../examples/interp.txt > ../images/interp.png

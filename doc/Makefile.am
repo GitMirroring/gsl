@@ -83,6 +83,7 @@ figures =                              \
   images/rand-rayleigh-tail.png        \
   images/rand-tdist.png                \
   images/rand-weibull.png              \
+  images/regls.png                     \
   images/regularized2.png              \
   images/regularized.png               \
   images/robust.png                    \

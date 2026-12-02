@@ -449,6 +449,59 @@ with :math:`M` complex data rows.
    These functions return the diagnostics of a complex problem;
    :func:`gsl_regls_complex_picard` returns the magnitudes :math:`|\beta_i|`.
 
+Examples
+========
+
+The following program recovers a signal from blurred, noisy data. The
+signal is sampled at :math:`N = 200` points :math:`t_j` of :math:`[0,1]`,
+and the :math:`M = 200` data are its convolution with a Gaussian of width
+0.03 plus noise of standard deviation :math:`\sigma = 0.01`. The blur
+matrix :math:`X` is severely ill-conditioned, so the least squares solution
+is dominated by amplified noise. The regularization matrix :math:`L` is the
+:math:`(N-2)`-by-:math:`N` second difference operator, which penalizes the
+curvature of the solution and leaves straight lines unpenalized (its null
+space has dimension 2).
+
+The program chooses :math:`\lambda` by the four methods of this chapter:
+the corner of the L-curve, the minimum of the GCV function, the maximum of
+the marginal likelihood (with :math:`\sigma` estimated), and the
+discrepancy principle with the known noise level
+:math:`\delta = \sigma \sqrt{M}` and :math:`\tau = 1`. Its output is
+
+::
+
+  method             lambda  ||y - X x||   rel. error
+  L-curve        1.9984e+00   1.3868e-01   4.1905e-02
+  GCV            8.1615e-01   1.3232e-01   4.3078e-02
+  ML             7.3164e-01   1.3206e-01   4.4679e-02
+  discrepancy    2.3647e+00   1.4142e-01   4.6184e-02
+  noise norm tau * delta = 1.4142e-01
+
+The four choices agree to within a factor of about 3, and the errors of
+their solutions relative to the true signal differ little: here the
+residual norm, and so the solution, changes slowly with :math:`\lambda` near
+the optimum. GCV and the marginal likelihood choose less regularization than
+the L-curve corner, and the discrepancy principle (with :math:`\tau = 1`
+and :math:`\delta = \sigma \sqrt{M}`, which ignores the degrees of
+freedom of the fit) slightly more. The curves of each criterion, and the
+solutions, are plotted in :numref:`fig_regls`.
+
+.. _fig_regls:
+
+.. figure:: /images/regls.png
+
+   Choice of the regularization parameter for the deblurring example. (a)
+   L-curve, (b) its curvature, (c) GCV function, (d) log marginal
+   likelihood, (e) residual norm and the noise level :math:`\tau \delta`,
+   with the choice of each method marked by a dashed line and the four
+   choices marked on each curve; (f) true signal, blurred noisy data and
+   the four solutions.
+
+The program is given below.
+
+.. include:: examples/regls.c
+   :code:
+
 References
 ==========
 

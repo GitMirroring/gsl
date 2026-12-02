@@ -1,0 +1,6 @@
+method             lambda  ||y - X x||   rel. error
+L-curve        1.9984e+00   1.3868e-01   4.1905e-02
+GCV            8.1615e-01   1.3232e-01   4.3078e-02
+ML             7.3164e-01   1.3206e-01   4.4679e-02
+discrepancy    2.3647e+00   1.4142e-01   4.6184e-02
+noise norm tau * delta = 1.4142e-01
