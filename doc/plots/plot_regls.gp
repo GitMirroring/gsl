@@ -7,6 +7,10 @@
 #   1: the same at the four choices (L-curve, GCV, ML, discrepancy)
 #   2: tau * delta
 #   3: t, true signal, data, solutions of the four choices
+#   4: resolution matrix at the GCV choice, every second row and column
+#      (matrix of 100-by-100 values, t_i = (2i + 0.5) / 200)
+#   5: t, averaging kernels at t = 0.5 of the four choices
+#   6: t, true signal, GCV solution, its standard deviation
 
 set term pngcairo enh color size 1500,900 font ",11"
 set out "../images/regls.png"
@@ -118,5 +122,59 @@ plot file index 3 using 1:3 w p pt 7 ps 0.4 lc rgb "gray60" title "data", \
      file index 3 using 1:5 w l lw 1.5 lc rgb c2 title "GCV", \
      file index 3 using 1:6 w l lw 1.5 lc rgb c3 title "ML", \
      file index 3 using 1:7 w l lw 1.5 lc rgb c4 title "discrepancy"
+
+unset multiplot
+
+## second figure: resolution and uncertainty at the GCV choice
+
+set out "../images/regls2.png"
+set term pngcairo enh color size 1500,480 font ",11"
+
+N = 200
+# colour scale from the peak of the interior kernels (the corners, where
+# the boundary rows of L act, have larger values and saturate)
+stats file index 5 using 3 nooutput
+rmax = STATS_max
+
+set multiplot layout 1,3
+
+# (a) resolution matrix
+set title "(a) resolution matrix R_m at the GCV choice"
+unset key
+unset grid
+set xrange [0:1]
+set yrange [0:1]
+set xlabel "t_j (true parameter)"
+set ylabel "t_i (estimated parameter)"
+set format x "%g"
+set format y "%g"
+set size ratio -1
+set palette defined (-1 "#2166ac", 0 "white", 1 "#b2182b")
+set cbrange [-rmax:rmax]
+set cbtics format "%.2f"
+plot file index 4 matrix using (($1 * 2 + 0.5) / N):(($2 * 2 + 0.5) / N):3 with image
+
+# (b) averaging kernels
+set title "(b) averaging kernels at t = 0.5 (rows of R_m)"
+set size noratio
+set grid
+set xrange [0.3:0.7]
+set yrange [*:*]
+set xlabel "t"
+set ylabel "R_m(t = 0.5, t)"
+set key top left maxrows 4
+plot file index 5 using 1:2 w l lw 2 lc rgb c1 title "L-curve", \
+     file index 5 using 1:3 w l lw 2 lc rgb c2 title "GCV", \
+     file index 5 using 1:4 w l lw 2 lc rgb c3 title "ML", \
+     file index 5 using 1:5 w l lw 2 lc rgb c4 title "discrepancy"
+
+# (c) GCV solution and its uncertainty
+set title "(c) GCV solution with {/Symbol \261}2{/Symbol s} band"
+set xrange [0:1]
+set ylabel ""
+set key top right
+plot file index 6 using 1:($3 - 2 * $4):($3 + 2 * $4) w filledcurves lc rgb "#9ecae1" fs solid 0.6 title "{/Symbol \261}2{/Symbol s}", \
+     file index 6 using 1:2 w l lw 3 lc rgb "black" title "true signal", \
+     file index 6 using 1:3 w l lw 1.5 lc rgb c2 title "GCV solution"
 
 unset multiplot

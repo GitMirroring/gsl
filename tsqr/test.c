@@ -345,6 +345,133 @@ test_tsqr_rcond (gsl_rng * r)
   gsl_tsqr_free (w);
 }
 
+/*
+fewer accumulated rows than columns: the factor must be exactly zero below
+its number of rows, and R^{H} R = [A B]^{H} [A B]; rows added one at a time,
+in blocks crossing N+k, and by merging two short workspaces; a zero first
+column moves the data to later rows
+*/
+static void
+check_short (gsl_tsqr_workspace * w, const gsl_matrix * AB, const size_t nr, const char * desc)
+{
+  const size_t n = AB->size2;
+  const gsl_matrix * R = gsl_tsqr_matrix_ptr (w);
+  gsl_matrix_const_view A = gsl_matrix_const_submatrix (AB, 0, 0, nr, n);
+  gsl_matrix * G1 = gsl_matrix_alloc (n, n);
+  gsl_matrix * G2 = gsl_matrix_alloc (n, n);
+  double e = 0.0, a = 0.0;
+  int zero = 1;
+  size_t i, j;
+
+  for (i = nr; i < n; ++i)
+    for (j = 0; j < n; ++j)
+      if (gsl_matrix_get (R, i, j) != 0.0)
+        zero = 0;
+
+  gsl_test (!zero, "tsqr %s: rows below nrows=%lu are not exactly zero", desc, (unsigned long) nr);
+
+  gsl_blas_dgemm (CblasTrans, CblasNoTrans, 1.0, R, R, 0.0, G1);
+  gsl_blas_dgemm (CblasTrans, CblasNoTrans, 1.0, &A.matrix, &A.matrix, 0.0, G2);
+
+  for (i = 0; i < n; ++i)
+    for (j = 0; j < n; ++j)
+      a = GSL_MAX (a, fabs (gsl_matrix_get (G2, i, j)));
+
+  gsl_matrix_sub (G1, G2);
+
+  for (i = 0; i < n; ++i)
+    for (j = 0; j < n; ++j)
+      e = GSL_MAX (e, fabs (gsl_matrix_get (G1, i, j)));
+
+  gsl_test (!(e <= 1.0e-13 * a), "tsqr %s: nrows=%lu |R^H R - A^H A| = %g", desc, (unsigned long) nr, e / a);
+
+  gsl_matrix_free (G1);
+  gsl_matrix_free (G2);
+}
+
+static void
+test_tsqr_short (gsl_rng * r)
+{
+  const size_t N = 9, k = 2, n = N + k;
+  gsl_matrix * AB = gsl_matrix_alloc (n + 4, n);
+  gsl_tsqr_workspace * w = gsl_tsqr_alloc (N, k);
+  gsl_tsqr_workspace * w2 = gsl_tsqr_alloc (N, k);
+  size_t nr, iz;
+
+  for (iz = 0; iz < 2; ++iz)
+    {
+      const char * desc = iz ? "zero first column" : "random";
+
+      random_matrix (AB, r);
+      if (iz)
+        {
+          gsl_vector_view c0 = gsl_matrix_column (AB, 0);
+          gsl_vector_set_zero (&c0.vector);
+        }
+
+      /* one row at a time, past N+k */
+      gsl_tsqr_reset (w);
+      for (nr = 1; nr <= n + 4; ++nr)
+        {
+          gsl_matrix * row = gsl_matrix_alloc (1, n);
+          gsl_matrix_const_view src = gsl_matrix_const_submatrix (AB, nr - 1, 0, 1, n);
+
+          gsl_matrix_memcpy (row, &src.matrix);
+          gsl_tsqr_accumulate (row, w);
+          gsl_matrix_free (row);
+
+          check_short (w, AB, nr, desc);
+        }
+
+      /* blocks of 4 rows, crossing N+k */
+      gsl_tsqr_reset (w);
+      for (nr = 4; nr <= n + 4; nr += 4)
+        {
+          gsl_matrix * blk = gsl_matrix_alloc (4, n);
+          gsl_matrix_const_view src = gsl_matrix_const_submatrix (AB, nr - 4, 0, 4, n);
+
+          gsl_matrix_memcpy (blk, &src.matrix);
+          gsl_tsqr_accumulate (blk, w);
+          gsl_matrix_free (blk);
+
+          check_short (w, AB, nr, desc);
+        }
+
+      /* merge of two short workspaces: 3 + 5 rows, then 8 + 6 rows */
+      {
+        gsl_matrix * b1 = gsl_matrix_alloc (3, n);
+        gsl_matrix * b2 = gsl_matrix_alloc (5, n);
+        gsl_matrix * b3 = gsl_matrix_alloc (6, n);
+        gsl_matrix_const_view s1 = gsl_matrix_const_submatrix (AB, 0, 0, 3, n);
+        gsl_matrix_const_view s2 = gsl_matrix_const_submatrix (AB, 3, 0, 5, n);
+        gsl_matrix_const_view s3 = gsl_matrix_const_submatrix (AB, 8, 0, 6, n);
+
+        gsl_matrix_memcpy (b1, &s1.matrix);
+        gsl_matrix_memcpy (b2, &s2.matrix);
+        gsl_matrix_memcpy (b3, &s3.matrix);
+
+        gsl_tsqr_reset (w);
+        gsl_tsqr_reset (w2);
+        gsl_tsqr_accumulate (b1, w);
+        gsl_tsqr_accumulate (b2, w2);
+        gsl_tsqr_merge (w, w2);
+        check_short (w, AB, 8, desc);
+
+        gsl_tsqr_accumulate (b3, w2);
+        gsl_tsqr_merge (w, w2);
+        check_short (w, AB, 14, desc);
+
+        gsl_matrix_free (b1);
+        gsl_matrix_free (b2);
+        gsl_matrix_free (b3);
+      }
+    }
+
+  gsl_matrix_free (AB);
+  gsl_tsqr_free (w);
+  gsl_tsqr_free (w2);
+}
+
 #include "test_complex.c"
 
 int
@@ -375,6 +502,8 @@ main (void)
   test_tsqr_complex_singular (r);
   test_tsqr_rcond (r);
   test_tsqr_complex_rcond (r);
+  test_tsqr_short (r);
+  test_tsqr_complex_short (r);
 
   gsl_rng_free (r);
 

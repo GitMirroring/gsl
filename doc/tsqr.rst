@@ -78,7 +78,12 @@ Accumulating rows
    This function folds the :math:`n` rows of the :math:`n`-by-:math:`(N+k)`
    matrix :data:`AB` (the rows :math:`[ A \; B ]`) into the factor. The
    matrix :data:`AB` is overwritten. Row weights are applied by multiplying
-   each row by the square root of its weight before it is added.
+   each row by the square root of its weight before it is added. While
+   fewer than :math:`N+k` rows have been accumulated, the factor is kept
+   exactly zero below its number of rows (the rows are folded in two
+   steps, the second a plain QR decomposition of the new rows), so that a
+   system with fewer data than parameters has an exactly rank deficient
+   factor.
 
 .. function:: int gsl_tsqr_merge (gsl_tsqr_workspace * w1, gsl_tsqr_workspace * w2)
 
@@ -94,7 +99,8 @@ Accumulating rows
    This function sets the factor of :data:`w` to the upper triangle of the
    :math:`(N+k)`-by-:math:`(N+k)` matrix :data:`R`, accumulated from
    :data:`nrows` rows, for example a factor saved earlier. The strict lower
-   triangle of :data:`R` is not referenced.
+   triangle of :data:`R` is not referenced. If :data:`nrows` is less than
+   :math:`N+k`, rows :data:`nrows` to :math:`N+k-1` are taken as zero.
 
 Results
 =======

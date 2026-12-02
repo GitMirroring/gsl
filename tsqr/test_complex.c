@@ -335,3 +335,130 @@ test_tsqr_complex_rcond (gsl_rng * r)
   gsl_matrix_complex_free (AB);
   gsl_tsqr_complex_free (w);
 }
+
+/*
+fewer accumulated rows than columns: the factor must be exactly zero below
+its number of rows, and R^{H} R = [A B]^{H} [A B]; rows added one at a time,
+in blocks crossing N+k, and by merging two short workspaces; a zero first
+column moves the data to later rows
+*/
+static void
+check_complex_short (gsl_tsqr_complex_workspace * w, const gsl_matrix_complex * AB, const size_t nr, const char * desc)
+{
+  const size_t n = AB->size2;
+  const gsl_matrix_complex * R = gsl_tsqr_complex_matrix_ptr (w);
+  gsl_matrix_complex_const_view A = gsl_matrix_complex_const_submatrix (AB, 0, 0, nr, n);
+  gsl_matrix_complex * G1 = gsl_matrix_complex_alloc (n, n);
+  gsl_matrix_complex * G2 = gsl_matrix_complex_alloc (n, n);
+  double e = 0.0, a = 0.0;
+  int zero = 1;
+  size_t i, j;
+
+  for (i = nr; i < n; ++i)
+    for (j = 0; j < n; ++j)
+      if (GSL_REAL (gsl_matrix_complex_get (R, i, j)) != 0.0 || GSL_IMAG (gsl_matrix_complex_get (R, i, j)) != 0.0)
+        zero = 0;
+
+  gsl_test (!zero, "complex tsqr %s: rows below nrows=%lu are not exactly zero", desc, (unsigned long) nr);
+
+  gsl_blas_zgemm (CblasConjTrans, CblasNoTrans, GSL_COMPLEX_ONE, R, R, GSL_COMPLEX_ZERO, G1);
+  gsl_blas_zgemm (CblasConjTrans, CblasNoTrans, GSL_COMPLEX_ONE, &A.matrix, &A.matrix, GSL_COMPLEX_ZERO, G2);
+
+  for (i = 0; i < n; ++i)
+    for (j = 0; j < n; ++j)
+      a = GSL_MAX (a, gsl_complex_abs (gsl_matrix_complex_get (G2, i, j)));
+
+  gsl_matrix_complex_sub (G1, G2);
+
+  for (i = 0; i < n; ++i)
+    for (j = 0; j < n; ++j)
+      e = GSL_MAX (e, gsl_complex_abs (gsl_matrix_complex_get (G1, i, j)));
+
+  gsl_test (!(e <= 1.0e-13 * a), "complex tsqr %s: nrows=%lu |R^H R - A^H A| = %g", desc, (unsigned long) nr, e / a);
+
+  gsl_matrix_complex_free (G1);
+  gsl_matrix_complex_free (G2);
+}
+
+static void
+test_tsqr_complex_short (gsl_rng * r)
+{
+  const size_t N = 9, k = 2, n = N + k;
+  gsl_matrix_complex * AB = gsl_matrix_complex_alloc (n + 4, n);
+  gsl_tsqr_complex_workspace * w = gsl_tsqr_complex_alloc (N, k);
+  gsl_tsqr_complex_workspace * w2 = gsl_tsqr_complex_alloc (N, k);
+  size_t nr, iz;
+
+  for (iz = 0; iz < 2; ++iz)
+    {
+      const char * desc = iz ? "zero first column" : "random";
+
+      random_complex_matrix (AB, r);
+      if (iz)
+        {
+          gsl_vector_complex_view c0 = gsl_matrix_complex_column (AB, 0);
+          gsl_vector_complex_set_zero (&c0.vector);
+        }
+
+      /* one row at a time, past N+k */
+      gsl_tsqr_complex_reset (w);
+      for (nr = 1; nr <= n + 4; ++nr)
+        {
+          gsl_matrix_complex * row = gsl_matrix_complex_alloc (1, n);
+          gsl_matrix_complex_const_view src = gsl_matrix_complex_const_submatrix (AB, nr - 1, 0, 1, n);
+
+          gsl_matrix_complex_memcpy (row, &src.matrix);
+          gsl_tsqr_complex_accumulate (row, w);
+          gsl_matrix_complex_free (row);
+
+          check_complex_short (w, AB, nr, desc);
+        }
+
+      /* blocks of 4 rows, crossing N+k */
+      gsl_tsqr_complex_reset (w);
+      for (nr = 4; nr <= n + 4; nr += 4)
+        {
+          gsl_matrix_complex * blk = gsl_matrix_complex_alloc (4, n);
+          gsl_matrix_complex_const_view src = gsl_matrix_complex_const_submatrix (AB, nr - 4, 0, 4, n);
+
+          gsl_matrix_complex_memcpy (blk, &src.matrix);
+          gsl_tsqr_complex_accumulate (blk, w);
+          gsl_matrix_complex_free (blk);
+
+          check_complex_short (w, AB, nr, desc);
+        }
+
+      /* merge of two short workspaces: 3 + 5 rows, then 8 + 6 rows */
+      {
+        gsl_matrix_complex * b1 = gsl_matrix_complex_alloc (3, n);
+        gsl_matrix_complex * b2 = gsl_matrix_complex_alloc (5, n);
+        gsl_matrix_complex * b3 = gsl_matrix_complex_alloc (6, n);
+        gsl_matrix_complex_const_view s1 = gsl_matrix_complex_const_submatrix (AB, 0, 0, 3, n);
+        gsl_matrix_complex_const_view s2 = gsl_matrix_complex_const_submatrix (AB, 3, 0, 5, n);
+        gsl_matrix_complex_const_view s3 = gsl_matrix_complex_const_submatrix (AB, 8, 0, 6, n);
+
+        gsl_matrix_complex_memcpy (b1, &s1.matrix);
+        gsl_matrix_complex_memcpy (b2, &s2.matrix);
+        gsl_matrix_complex_memcpy (b3, &s3.matrix);
+
+        gsl_tsqr_complex_reset (w);
+        gsl_tsqr_complex_reset (w2);
+        gsl_tsqr_complex_accumulate (b1, w);
+        gsl_tsqr_complex_accumulate (b2, w2);
+        gsl_tsqr_complex_merge (w, w2);
+        check_complex_short (w, AB, 8, desc);
+
+        gsl_tsqr_complex_accumulate (b3, w2);
+        gsl_tsqr_complex_merge (w, w2);
+        check_complex_short (w, AB, 14, desc);
+
+        gsl_matrix_complex_free (b1);
+        gsl_matrix_complex_free (b2);
+        gsl_matrix_complex_free (b3);
+      }
+    }
+
+  gsl_matrix_complex_free (AB);
+  gsl_tsqr_complex_free (w);
+  gsl_tsqr_complex_free (w2);
+}

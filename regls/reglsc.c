@@ -151,6 +151,7 @@ gsl_regls_complex_free (gsl_regls_complex_workspace * w)
   if (w->HZ) gsl_matrix_complex_free (w->HZ);
   if (w->Beta) gsl_matrix_complex_free (w->Beta);
   if (w->AB) gsl_matrix_complex_free (w->AB);
+  if (w->tq) gsl_tsqr_complex_free (w->tq);
   if (w->work) gsl_vector_complex_free (w->work);
   if (w->work2) gsl_vector_complex_free (w->work2);
   if (w->rwork) gsl_vector_free (w->rwork);
@@ -696,6 +697,76 @@ gsl_regls_complex_covar (const double lambda, gsl_matrix_complex * C, gsl_regls_
     }
 }
 
+/*
+gsl_regls_complex_resolution()
+  Model resolution matrix
+
+  Rm = (R^H R + lambda^2 L^H L)^{-1} R^H R = C R^H R
+
+which maps the true parameters to the expected regularized solution,
+E[x] = Rm x_true + (I - Rm) x0
+
+Inputs: lambda - regularization parameter, >= 0
+        Rm     - (output) N-by-N resolution matrix
+        w      - workspace
+
+Return: success/error; GSL_ESING if R^H R + lambda^2 L^H L is numerically
+singular
+
+Notes:
+1) Rm = Rf^{-1} Rf^{-H} R^H R with the triangular factor Rf of
+[ R ; lambda L ] of gsl_regls_complex_solve() (reused for the same lambda), computed
+in place by two triangular solves and a triangular product, without the
+cancellation of I - lambda^2 C L^H L for large lambda
+2) trace(Rm) is the effective number of parameters (gsl_regls_complex_dof())
+*/
+
+int
+gsl_regls_complex_resolution (const double lambda, gsl_matrix_complex * Rm, gsl_regls_complex_workspace * w)
+{
+  const size_t N = w->N;
+
+  if (Rm->size1 != N || Rm->size2 != N)
+    {
+      GSL_ERROR ("Rm must be N-by-N", GSL_EBADLEN);
+    }
+  else if (!(lambda >= 0.0))
+    {
+      GSL_ERROR ("lambda must be non-negative", GSL_EDOM);
+    }
+  else if (!w->set)
+    {
+      GSL_ERROR ("no least squares system has been set", GSL_EINVAL);
+    }
+  else
+    {
+      int status = regls_factor (lambda, w);
+
+      if (status)
+        return status;
+
+      if (w->fac_singular)
+        {
+          GSL_ERROR ("R^H R + lambda^2 L^H L is singular", GSL_ESING);
+        }
+      else
+        {
+          gsl_matrix_complex_const_view Rf = gsl_matrix_complex_const_submatrix (w->W, 0, 0, N, N);
+
+          /* Rm := R^H (lower triangular) */
+          gsl_matrix_complex_set_zero (Rm);
+          gsl_matrix_complex_conjtrans_tricpy (CblasUpper, CblasNonUnit, Rm, w->R);
+
+          /* Rm := Rf^{-H} R^H, then Rm := Rm R, then Rm := Rf^{-1} Rm */
+          gsl_blas_ztrsm (CblasLeft, CblasUpper, CblasConjTrans, CblasNonUnit, GSL_COMPLEX_ONE, &Rf.matrix, Rm);
+          gsl_blas_ztrmm (CblasRight, CblasUpper, CblasNoTrans, CblasNonUnit, GSL_COMPLEX_ONE, w->R, Rm);
+          gsl_blas_ztrsm (CblasLeft, CblasUpper, CblasNoTrans, CblasNonUnit, GSL_COMPLEX_ONE, &Rf.matrix, Rm);
+
+          return GSL_SUCCESS;
+        }
+    }
+}
+
 /* the singular values of the standard form matrix, length nparams */
 int
 gsl_regls_complex_svals (gsl_vector * s, gsl_regls_complex_workspace * w)
@@ -885,12 +956,25 @@ regls_reduce (const gsl_matrix_complex * X, const gsl_vector_complex * y, const 
   const size_t m = X->size1;
   size_t i, j;
 
-  gsl_matrix_complex_set_zero (w->W);
   w->fac_valid = 0;
+
+  /* the rows are folded with gsl_tsqr, which keeps the factor of fewer
+     rows than columns exactly zero below them */
+  if (w->tq == NULL)
+    {
+      w->tq = gsl_tsqr_complex_alloc (N, 1);
+      if (w->tq == NULL)
+        {
+          GSL_ERROR ("failed to allocate TSQR workspace", GSL_ENOMEM);
+        }
+    }
+
+  gsl_tsqr_complex_reset (w->tq);
 
   for (i = 0; i < m; i += REGLS_BLOCK_ROWS)
     {
       const size_t mb = GSL_MIN (REGLS_BLOCK_ROWS, m - i);
+      gsl_matrix_complex_view blk = gsl_matrix_complex_submatrix (w->AB, 0, 0, mb, N + 1);
       int status;
 
       for (j = 0; j < mb; ++j)
@@ -904,19 +988,20 @@ regls_reduce (const gsl_matrix_complex * X, const gsl_vector_complex * y, const 
           gsl_matrix_complex_set (w->AB, j, N, gsl_complex_mul_real (gsl_vector_complex_get (y, i + j), sw));
         }
 
-      status = regls_fold (N + 1, 0, w->W, mb, w);
+      status = gsl_tsqr_complex_accumulate (&blk.matrix, w->tq);
       if (status)
         return status;
     }
 
   {
-    gsl_matrix_complex_const_view R = gsl_matrix_complex_const_submatrix (w->W, 0, 0, N, N);
-    gsl_vector_complex_const_view z = gsl_matrix_complex_const_subcolumn (w->W, N, 0, N);
+    const gsl_matrix_complex * Rt = gsl_tsqr_complex_matrix_ptr (w->tq);
+    gsl_matrix_complex_const_view R = gsl_matrix_complex_const_submatrix (Rt, 0, 0, N, N);
+    gsl_vector_complex_const_view z = gsl_matrix_complex_const_subcolumn (Rt, N, 0, N);
 
     gsl_matrix_complex_set_zero (w->R);
     gsl_matrix_complex_tricpy (CblasUpper, CblasNonUnit, w->R, &R.matrix);
     gsl_vector_complex_memcpy (w->z, &z.vector);
-    w->rho = gsl_hypot (rho, gsl_complex_abs (gsl_matrix_complex_get (w->W, N, N)));
+    w->rho = gsl_hypot (rho, gsl_tsqr_complex_rnorm (0, w->tq));
   }
 
   return GSL_SUCCESS;

@@ -122,6 +122,7 @@ typedef struct
   gsl_matrix * SVwork;     /* workspace of the SVD functions, nb-by-(6*N+2+krhs) */
   gsl_matrix * T;          /* block reflector, nb-by-(N+1) */
   gsl_matrix * AB;         /* block of rows, nrows-by-(N+1) */
+  gsl_tsqr_workspace * tq; /* reduction of the data rows (allocated when needed) */
   gsl_vector * work;       /* length N */
   gsl_vector * work2;      /* length N */
   gsl_vector * work3;      /* length 3*N */
@@ -150,6 +151,7 @@ int gsl_regls_tsvd (const double tol, gsl_vector * x, double * rnorm, double * s
                     size_t * rank, gsl_regls_workspace * w);
 int gsl_regls_dof (const double lambda, double * dof, gsl_regls_workspace * w);
 int gsl_regls_covar (const double lambda, gsl_matrix * C, gsl_regls_workspace * w);
+int gsl_regls_resolution (const double lambda, gsl_matrix * Rm, gsl_regls_workspace * w);
 
 int gsl_regls_svals (gsl_vector * s, gsl_regls_workspace * w);
 int gsl_regls_picard (gsl_vector * beta, gsl_regls_workspace * w);
@@ -234,6 +236,7 @@ typedef struct
   gsl_matrix_complex * SVwork; /* workspace of the SVD functions, nb-by-(6*N+2+krhs) */
   gsl_matrix_complex * T;      /* block reflector, nb-by-(N+1) */
   gsl_matrix_complex * AB;     /* block of rows, nrows-by-(N+1) */
+  gsl_tsqr_complex_workspace * tq; /* reduction of the data rows (allocated when needed) */
   gsl_vector_complex * work;   /* length N */
   gsl_vector_complex * work2;  /* length N */
   gsl_vector * rwork;          /* length 6*N */
@@ -262,6 +265,8 @@ int gsl_regls_complex_tsvd (const double tol, gsl_vector_complex * x, double * r
                             size_t * rank, gsl_regls_complex_workspace * w);
 int gsl_regls_complex_dof (const double lambda, double * dof, gsl_regls_complex_workspace * w);
 int gsl_regls_complex_covar (const double lambda, gsl_matrix_complex * C, gsl_regls_complex_workspace * w);
+int gsl_regls_complex_resolution (const double lambda, gsl_matrix_complex * Rm,
+                                  gsl_regls_complex_workspace * w);
 
 int gsl_regls_complex_svals (gsl_vector * s, gsl_regls_complex_workspace * w);
 int gsl_regls_complex_picard (gsl_vector * beta, gsl_regls_complex_workspace * w);

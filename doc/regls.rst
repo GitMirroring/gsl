@@ -264,6 +264,29 @@ Solutions
    :func:`gsl_regls_solve` (which is reused if :data:`lambda` is the same).
    It returns :macro:`GSL_ESING` if the matrix is numerically singular.
 
+   This is the posterior covariance, which includes the uncertainty of the
+   prior. The covariance of the regularized estimate over repeated noise
+   (which ignores its bias) is :math:`R_m C`, with the resolution matrix
+   :math:`R_m` of :func:`gsl_regls_resolution`.
+
+.. function:: int gsl_regls_resolution (const double lambda, gsl_matrix * Rm, gsl_regls_workspace * w)
+
+   This function computes the :math:`N`-by-:math:`N` model resolution
+   matrix
+
+   .. math:: R_m = (R^T R + \lambda^2 L^T L)^{-1} R^T R
+
+   which maps the true parameters to the expected value of the regularized
+   solution, :math:`E[x] = R_m x_{true} + (I - R_m) x_0`. :math:`R_m = I`
+   is perfect resolution; row :math:`i` (the averaging kernel of parameter
+   :math:`i`) shows which true parameters its estimate combines. Its trace
+   is the effective number of parameters of :func:`gsl_regls_dof`, and
+   :math:`R_m v = v` for :math:`v` in the null space of :math:`L`. It is
+   computed from the triangular factor of :func:`gsl_regls_solve` by two
+   triangular solves and a triangular product (reused if :data:`lambda` is
+   the same), and returns :macro:`GSL_ESING` in the same cases as
+   :func:`gsl_regls_covar`.
+
 .. function:: int gsl_regls_dof (const double lambda, double * dof, gsl_regls_workspace * w)
 
    This function computes the effective number of parameters, the trace of
@@ -441,11 +464,12 @@ with :math:`M` complex data rows.
 .. function:: int gsl_regls_complex_solve (const double lambda, gsl_vector_complex * x, double * rnorm, double * snorm, gsl_regls_complex_workspace * w)
               int gsl_regls_complex_tsvd (const double tol, gsl_vector_complex * x, double * rnorm, double * snorm, size_t * rank, gsl_regls_complex_workspace * w)
               int gsl_regls_complex_covar (const double lambda, gsl_matrix_complex * C, gsl_regls_complex_workspace * w)
+              int gsl_regls_complex_resolution (const double lambda, gsl_matrix_complex * Rm, gsl_regls_complex_workspace * w)
               int gsl_regls_complex_dof (const double lambda, double * dof, gsl_regls_complex_workspace * w)
 
    These functions compute the regularized and truncated SVD solutions, the
-   covariance matrix and the effective number of parameters of a complex
-   problem, as the corresponding real functions.
+   covariance and resolution matrices and the effective number of
+   parameters of a complex problem, as the corresponding real functions.
 
 .. function:: int gsl_regls_complex_lambda_grid (gsl_vector * lambda, gsl_regls_complex_workspace * w)
               int gsl_regls_complex_lcurve (const gsl_vector * lambda, gsl_vector * rnorm, gsl_vector * snorm, gsl_regls_complex_workspace * w)
@@ -489,11 +513,11 @@ discrepancy principle with the known noise level
 
 ::
 
-  method             lambda  ||y - X x||   rel. error
-  L-curve        1.9984e+00   1.3868e-01   4.1905e-02
-  GCV            8.1615e-01   1.3232e-01   4.3078e-02
-  ML             7.3164e-01   1.3206e-01   4.4679e-02
-  discrepancy    2.3647e+00   1.4142e-01   4.6184e-02
+  method             lambda  ||y - X x||   rel. error  kernel FWHM
+  L-curve        1.9984e+00   1.3868e-01   4.1905e-02   6.0309e-02
+  GCV            8.1615e-01   1.3232e-01   4.3078e-02   5.2334e-02
+  ML             7.3164e-01   1.3206e-01   4.4679e-02   5.1527e-02
+  discrepancy    2.3647e+00   1.4142e-01   4.6184e-02   6.2114e-02
   noise norm tau * delta = 1.4142e-01
 
 The four choices agree to within a factor of about 3, and the errors of
@@ -515,6 +539,32 @@ solutions, are plotted in :numref:`fig_regls`.
    with the choice of each method marked by a dashed line and the four
    choices marked on each curve; (f) true signal, blurred noisy data and
    the four solutions.
+
+The last column of the output is the width (full width at half maximum)
+of the averaging kernel of the solution at :math:`t = 0.5`, row
+:math:`t = 0.5` of the resolution matrix :math:`R_m` computed by
+:func:`gsl_regls_resolution`: the solution there is approximately the
+true signal averaged over a window of this width. More regularization
+gives wider kernels. All four are narrower than the blur itself (whose
+full width at half maximum is :math:`2.355 \times 0.03 = 0.071`): the
+regularized deconvolution recovers detail which the data have blurred.
+The resolution matrix at the GCV choice, the averaging kernels, and the
+GCV solution with a band of two standard deviations
+:math:`2 \sigma \sqrt{C_{ii}}` from :func:`gsl_regls_covar` are plotted in
+:numref:`fig_regls2`. The kernels have negative side lobes, so the
+solution oscillates slightly around sharp features, and the band is
+widest at the ends, where the data constrain the signal least.
+
+.. _fig_regls2:
+
+.. figure:: /images/regls2.png
+
+   Resolution and uncertainty of the deblurring example at the GCV choice
+   of :math:`\lambda`. (a) resolution matrix :math:`R_m` (rows are the
+   averaging kernels of the parameters); (b) averaging kernels at
+   :math:`t = 0.5` for the four choices of :math:`\lambda`; (c) GCV
+   solution with a band of :math:`\pm 2` standard deviations, and the
+   true signal.
 
 The program is given below.
 

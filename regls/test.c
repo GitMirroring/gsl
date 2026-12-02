@@ -544,6 +544,44 @@ test_problem (const problem * pb, const int method, const double tol)
         s += !(e <= tol * a);
       }
 
+      /* resolution matrix: against Ainv X^T W X, and trace(Rm) = dof */
+      {
+        gsl_matrix * Xw = gsl_matrix_alloc (M, N);
+        gsl_vector * yw = gsl_vector_alloc (M);
+        gsl_matrix * XtX = gsl_matrix_alloc (N, N);
+        gsl_matrix * Rref = gsl_matrix_alloc (N, N);
+        double e = 0.0, a = 0.0, tr = 0.0;
+        size_t j;
+
+        weighted (pb, Xw, yw);
+        gsl_blas_dgemm (CblasTrans, CblasNoTrans, 1.0, Xw, Xw, 0.0, XtX);
+        gsl_blas_dgemm (CblasNoTrans, CblasNoTrans, 1.0, Ainv, XtX, 0.0, Rref);
+
+        s += gsl_regls_resolution (lambda, C, w);
+
+        for (i = 0; i < N; ++i)
+          {
+            tr += gsl_matrix_get (C, i, i);
+
+            for (j = 0; j < N; ++j)
+              {
+                e = GSL_MAX (e, fabs (gsl_matrix_get (C, i, j) - gsl_matrix_get (Rref, i, j)));
+                a = GSL_MAX (a, fabs (gsl_matrix_get (Rref, i, j)));
+              }
+          }
+
+        a = GSL_MAX (a, 1.0);
+        gsl_test (!(e <= tol * a), "%s %s lambda=%g resolution, error %g", pb->name, mname[method], lambda, e / a);
+        s += !(e <= tol * a);
+
+        gsl_test_rel (tr, dof, tol, "%s %s lambda=%g trace of resolution", pb->name, mname[method], lambda);
+
+        gsl_matrix_free (Xw);
+        gsl_vector_free (yw);
+        gsl_matrix_free (XtX);
+        gsl_matrix_free (Rref);
+      }
+
       /* marginal likelihood: known sigma (L of full column rank), and the
        * profile likelihood as the known one at sigma^2 = Q / Meff */
       {
@@ -1239,6 +1277,65 @@ gsl_regls_L_deriv(): the stencils of low orders, L_k applied to the powers
 t^m on the integer grid (exactly 0 for m < k and k! for m = k), the
 coefficients for k up to 54 against Pascal's triangle, and the size checks
 */
+/*
+resolution matrix: Rm = I for lambda = 0 and full column rank, and
+Rm v = v for v in the null space of L (L = second differences: v linear)
+*/
+static void
+test_resolution (gsl_rng * r)
+{
+  const size_t M = 15, N = 8;
+  gsl_matrix * X = gsl_matrix_alloc (M, N);
+  gsl_vector * y = gsl_vector_alloc (M);
+  gsl_matrix * L = gsl_matrix_alloc (N - 2, N);
+  gsl_matrix * Rm = gsl_matrix_alloc (N, N);
+  gsl_vector * v = gsl_vector_alloc (N);
+  gsl_vector * Rv = gsl_vector_alloc (N);
+  gsl_regls_workspace * w = gsl_regls_alloc (N);
+  double e = 0.0;
+  size_t i, j, k;
+
+  random_matrix (X, r);
+  random_vector (y, r, -1.0, 1.0);
+  gsl_regls_L_deriv (2, L);
+
+  gsl_regls_set_dense (X, y, NULL, w);
+  gsl_regls_set_L (L, w);
+
+  gsl_test (gsl_regls_resolution (0.0, Rm, w), "regls resolution lambda=0 status");
+  for (i = 0; i < N; ++i)
+    for (j = 0; j < N; ++j)
+      e = GSL_MAX (e, fabs (gsl_matrix_get (Rm, i, j) - (double) (i == j)));
+  gsl_test (!(e < 1.0e-12), "regls resolution lambda=0: |Rm - I| = %g", e);
+
+  for (k = 0; k < 3; ++k)
+    {
+      const double lambda = pow (10.0, (double) k);
+
+      gsl_regls_resolution (lambda, Rm, w);
+
+      for (j = 0; j < 2; ++j)
+        {
+          for (i = 0; i < N; ++i)
+            gsl_vector_set (v, i, (j == 0) ? 1.0 : (double) i);
+
+          gsl_blas_dgemv (CblasNoTrans, 1.0, Rm, v, 0.0, Rv);
+          gsl_vector_sub (Rv, v);
+          e = gsl_blas_dnrm2 (Rv) / gsl_blas_dnrm2 (v);
+          gsl_test (!(e < 1.0e-10), "regls resolution lambda=%g: null space vector %lu, error %g",
+                    lambda, (unsigned long) j, e);
+        }
+    }
+
+  gsl_matrix_free (X);
+  gsl_vector_free (y);
+  gsl_matrix_free (L);
+  gsl_matrix_free (Rm);
+  gsl_vector_free (v);
+  gsl_vector_free (Rv);
+  gsl_regls_free (w);
+}
+
 static void
 test_L_deriv (void)
 {
@@ -1489,6 +1586,7 @@ main (void)
   test_multi_rhs (r);
   test_errors_state (r);
   test_L_deriv ();
+  test_resolution (r);
   test_complex (r);
 
   gsl_rng_free (r);

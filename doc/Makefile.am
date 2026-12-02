@@ -84,6 +84,7 @@ figures =                              \
   images/rand-tdist.png                \
   images/rand-weibull.png              \
   images/regls.png                     \
+  images/regls2.png                    \
   images/regularized2.png              \
   images/regularized.png               \
   images/robust.png                    \

@@ -363,6 +363,32 @@ test_cproblem (const cproblem * pb, const int m, const double tol)
                     }
                 }
             }
+
+          /* resolution matrix: Rm of the real embedding is the embedding of Rm */
+          status_c = gsl_regls_complex_resolution (lambda, C, wc);
+          status_r = gsl_regls_resolution (lambda, Cr, wr);
+          gsl_test (status_c != status_r, "%s lambda=%g: resolution status", desc, lambda);
+
+          if (status_c == 0 && status_r == 0)
+            {
+              double rmax = 0.0;
+
+              for (i = 0; i < 2 * N; ++i)
+                for (j = 0; j < 2 * N; ++j)
+                  rmax = GSL_MAX (rmax, fabs (gsl_matrix_get (Cr, i, j)));
+
+              for (i = 0; i < N; ++i)
+                {
+                  for (j = 0; j < N; ++j)
+                    {
+                      const gsl_complex rij = gsl_matrix_complex_get (C, i, j);
+                      gsl_test_abs (GSL_REAL (rij), gsl_matrix_get (Cr, i, j), tol * rmax, "%s lambda=%g: Re Rm(%lu,%lu)",
+                                    desc, lambda, (unsigned long) i, (unsigned long) j);
+                      gsl_test_abs (GSL_IMAG (rij), gsl_matrix_get (Cr, N + i, j), tol * rmax, "%s lambda=%g: Im Rm(%lu,%lu)",
+                                    desc, lambda, (unsigned long) i, (unsigned long) j);
+                    }
+                }
+            }
         }
     }
 

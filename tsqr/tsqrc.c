@@ -43,6 +43,8 @@
 /* columns per panel of the blocked QR factorizations */
 #define TSQR_NB 32
 
+static int tsqr_fold (gsl_matrix_complex * AB, gsl_tsqr_complex_workspace * w);
+
 gsl_tsqr_complex_workspace *
 gsl_tsqr_complex_alloc (const size_t N, const size_t k)
 {
@@ -135,7 +137,7 @@ gsl_tsqr_complex_accumulate (gsl_matrix_complex * AB, gsl_tsqr_complex_workspace
     }
   else
     {
-      int status = gsl_linalg_complex_QR_UR_decomp (w->R, AB, w->T);
+      int status = tsqr_fold (AB, w);
 
       if (status)
         return status;
@@ -170,7 +172,23 @@ gsl_tsqr_complex_merge (gsl_tsqr_complex_workspace * w1, gsl_tsqr_complex_worksp
     }
   else
     {
-      int status = gsl_linalg_complex_QR_UU_decomp (w1->R, w2->R, w1->T);
+      const size_t n = w1->N + w1->k;
+      int status;
+
+      if (w1->nrows >= n)
+        {
+          status = gsl_linalg_complex_QR_UU_decomp (w1->R, w2->R, w1->T);
+        }
+      else
+        {
+          /* w1 has fewer rows than columns: fold the nonzero rows of the
+             factor of w2 as a block of rows, which keeps the rows of w1
+             below its number of rows exactly zero */
+          const size_t r2 = GSL_MIN (w2->nrows, n);
+          gsl_matrix_complex_view B = gsl_matrix_complex_submatrix (w2->R, 0, 0, r2, n);
+
+          status = (r2 > 0) ? tsqr_fold (&B.matrix, w1) : GSL_SUCCESS;
+        }
 
       if (status)
         return status;
@@ -187,7 +205,8 @@ gsl_tsqr_complex_set()
 
 Inputs: R     - (N+k)-by-(N+k) upper triangular factor; the strict lower
                 triangle is not referenced
-        nrows - number of rows it was accumulated from
+        nrows - number of rows it was accumulated from; if nrows < N+k,
+                rows nrows to N+k-1 are taken as zero
         w     - workspace
 
 Return: success/error
@@ -202,8 +221,18 @@ gsl_tsqr_complex_set (const gsl_matrix_complex * R, const size_t nrows, gsl_tsqr
     }
   else
     {
+      const size_t n = w->N + w->k;
+
       gsl_matrix_complex_set_zero (w->R);
       gsl_matrix_complex_tricpy (CblasUpper, CblasNonUnit, w->R, R);
+
+      /* the factor of fewer than N+k rows has zero rows below them */
+      if (nrows < n)
+        {
+          gsl_matrix_complex_view Z = gsl_matrix_complex_submatrix (w->R, nrows, 0, n - nrows, n);
+          gsl_matrix_complex_set_zero (&Z.matrix);
+        }
+
       w->nrows = nrows;
       return GSL_SUCCESS;
     }
@@ -323,4 +352,120 @@ gsl_tsqr_complex_rcond (double * rcond, gsl_tsqr_complex_workspace * w)
 
       return gsl_linalg_complex_tri_rcond (CblasUpper, &R.matrix, rcond, w->work);
     }
+}
+
+/********************************************************
+ *                 INTERNAL ROUTINES                     *
+ ********************************************************/
+
+/*
+tsqr_fold()
+  Fold the rows AB into the factor of w (w->nrows is not updated)
+
+If at least N+k rows have been accumulated, the rows are folded with the
+triangle-on-top QR decomposition. Otherwise the factor R (r = w->nrows) is
+upper trapezoidal, with exactly zero rows r to N+k-1, and the triangle-on-
+top QR decomposition would build Householder reflectors from the rounding
+errors left in the columns past the data, giving spurious nonzero rows of
+the size of eps ||A|| cond(A). Instead:
+
+1. the first r columns of [ R(0:r,0:r) ; AB(:,0:r) ] are factored by the
+   triangle-on-top QR decomposition, and its block reflector Q1 is applied
+   to the trailing columns [ R(0:r,r:) ; AB(:,r:) ];
+2. the remaining rows AB(:,r:) are factored by a plain Householder QR
+   decomposition (of a wide matrix if m < N+k-r), and its upper trapezoid
+   R2 becomes rows r to r+min(m,N+k-r)-1 of the factor:
+
+  Q^H [ R ; AB ] = [ R11 R12 ; 0 R2 ]
+
+so that the rows below the number of rows stay exactly zero (and a zero
+or dependent leading column only moves data to later rows). The block
+reflector product uses T(0:nb,r:) as workspace.
+
+Inputs: AB - m-by-(N+k) rows; destroyed on output
+        w  - workspace
+*/
+
+static int
+tsqr_fold (gsl_matrix_complex * AB, gsl_tsqr_complex_workspace * w)
+{
+  const size_t n = w->N + w->k;
+  const size_t m = AB->size1;
+  const size_t r = w->nrows;
+  const size_t nc = n - r;
+  int status;
+
+  if (r >= n)
+    return gsl_linalg_complex_QR_UR_decomp (w->R, AB, w->T);
+
+  if (m == 0)
+    return GSL_SUCCESS;
+
+  /* 1. the first r columns, and Q1^H applied to the trailing ones */
+  if (r > 0)
+    {
+      const size_t nb = GSL_MIN (w->T->size1, r);
+      gsl_matrix_complex_view R11 = gsl_matrix_complex_submatrix (w->R, 0, 0, r, r);
+      gsl_matrix_complex_view A1 = gsl_matrix_complex_submatrix (AB, 0, 0, m, r);
+      gsl_matrix_complex_view T1 = gsl_matrix_complex_submatrix (w->T, 0, 0, nb, r);
+      gsl_matrix_complex_view B1 = gsl_matrix_complex_submatrix (w->R, 0, r, r, nc);
+      gsl_matrix_complex_view B2 = gsl_matrix_complex_submatrix (AB, 0, r, m, nc);
+      size_t j;
+
+      status = gsl_linalg_complex_QR_UR_decomp (&R11.matrix, &A1.matrix, &T1.matrix);
+      if (status)
+        return status;
+
+      /*
+       * Q1 = Q_1 Q_2 ... with Q_j = I - [ I ; V_j ] T_j [ I ; V_j ]^H, the
+       * identity in rows j:j+pj of R: apply Q_1^H first,
+       *
+       * W = T_j^H (B1_j + V_j^H B2),  B1_j -= W,  B2 -= V_j W
+       */
+      for (j = 0; j < r; j += nb)
+        {
+          const size_t pj = GSL_MIN (nb, r - j);
+          gsl_matrix_complex_view Vj = gsl_matrix_complex_submatrix (&A1.matrix, 0, j, m, pj);
+          gsl_matrix_complex_view Tj = gsl_matrix_complex_submatrix (w->T, 0, j, pj, pj);
+          gsl_matrix_complex_view B1j = gsl_matrix_complex_submatrix (&B1.matrix, j, 0, pj, nc);
+          gsl_matrix_complex_view Wj = gsl_matrix_complex_submatrix (w->T, 0, r, pj, nc);
+
+          gsl_matrix_complex_memcpy (&Wj.matrix, &B1j.matrix);
+          gsl_blas_zgemm (CblasConjTrans, CblasNoTrans, GSL_COMPLEX_ONE, &Vj.matrix, &B2.matrix, GSL_COMPLEX_ONE, &Wj.matrix);
+          gsl_blas_ztrmm (CblasLeft, CblasUpper, CblasConjTrans, CblasNonUnit, GSL_COMPLEX_ONE, &Tj.matrix, &Wj.matrix);
+          gsl_matrix_complex_sub (&B1j.matrix, &Wj.matrix);
+          gsl_blas_zgemm (CblasNoTrans, CblasNoTrans, GSL_COMPLEX_NEGONE, &Vj.matrix, &Wj.matrix, GSL_COMPLEX_ONE, &B2.matrix);
+        }
+    }
+
+  /* 2. plain QR decomposition of the remaining rows in the trailing columns */
+  {
+    gsl_matrix_complex_view B2 = gsl_matrix_complex_submatrix (AB, 0, r, m, nc);
+    const size_t nrow = GSL_MIN (m, nc);
+    size_t i;
+
+    if (m >= nc)
+      {
+        gsl_matrix_complex_view T2 = gsl_matrix_complex_submatrix (w->T, 0, 0, GSL_MIN (w->T->size1, nc), nc);
+        status = gsl_linalg_complex_QR_decomp_r (&B2.matrix, &T2.matrix);
+      }
+    else
+      {
+        gsl_vector_complex_view tau = gsl_matrix_complex_subrow (w->T, 0, 0, nc);
+        status = gsl_linalg_complex_QR_decomp (&B2.matrix, &tau.vector);
+      }
+
+    if (status)
+      return status;
+
+    for (i = 0; i < nrow; ++i)
+      {
+        gsl_vector_complex_view dst = gsl_matrix_complex_subrow (w->R, r + i, r + i, nc - i);
+        gsl_vector_complex_const_view src = gsl_matrix_complex_const_subrow (&B2.matrix, i, i, nc - i);
+
+        gsl_vector_complex_memcpy (&dst.vector, &src.vector);
+      }
+  }
+
+  return GSL_SUCCESS;
 }
