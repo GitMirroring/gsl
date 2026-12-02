@@ -400,6 +400,60 @@ numerical_curvature (const double lambda, double * kerr, gsl_regls_workspace * w
   return (X1 * Y2 - X2 * Y1) / den;
 }
 
+/*
+ * discrepancy principle: targets between the residual norms at lambda -> 0
+ * and lambda -> infinity, checked with the residual norm of the solution;
+ * the edge cases and the argument errors
+ */
+static int
+test_discrep (const problem * pb, const int method, const double tol, const double smax,
+              gsl_vector * x, gsl_regls_workspace * w)
+{
+  const char * mname[] = { "dense", "tsqr", "reduced", "reduced general" };
+  const double fracs[] = { 1.0e-6, 1.0e-2, 0.5, 0.99 };
+  const double tau = 1.05;
+  double lam[2], rn[2], sn[2], r0, rinf, lambda, rnorm, snorm;
+  gsl_vector_view lv = gsl_vector_view_array (lam, 2);
+  gsl_vector_view rv = gsl_vector_view_array (rn, 2);
+  gsl_vector_view sv = gsl_vector_view_array (sn, 2);
+  gsl_error_handler_t * old;
+  size_t k;
+  int s = 0;
+
+  lam[0] = 1.0e-100 * smax;
+  lam[1] = 1.0e100 * smax;
+  s += gsl_regls_lcurve (&lv.vector, &rv.vector, &sv.vector, w);
+  r0 = rn[0];
+  rinf = rn[1];
+
+  if (!(rinf > r0 * (1.0 + 1.0e-8)))
+    return s;
+
+  for (k = 0; k < sizeof (fracs) / sizeof (fracs[0]); ++k)
+    {
+      const double target = r0 + fracs[k] * (rinf - r0);
+
+      s += gsl_regls_discrep (target / tau, tau, &lambda, w);
+      gsl_test (!(lambda > 0.0), "%s %s discrep frac=%g lambda=%g > 0", pb->name, mname[method], fracs[k], lambda);
+
+      s += gsl_regls_solve (lambda, x, &rnorm, &snorm, w);
+      gsl_test_rel (rnorm, target, tol, "%s %s discrep frac=%g rnorm", pb->name, mname[method], fracs[k]);
+    }
+
+  old = gsl_set_error_handler_off ();
+
+  gsl_test_int (gsl_regls_discrep (0.0, tau, &lambda, w), GSL_SUCCESS, "%s %s discrep delta=0", pb->name, mname[method]);
+  gsl_test (lambda != 0.0, "%s %s discrep delta=0 lambda=%g", pb->name, mname[method], lambda);
+  gsl_test_int (gsl_regls_discrep (rinf, 2.0, &lambda, w), GSL_EINVAL, "%s %s discrep beyond rho(inf)", pb->name, mname[method]);
+  gsl_test_int (gsl_regls_discrep (-1.0, tau, &lambda, w), GSL_EDOM, "%s %s discrep delta<0", pb->name, mname[method]);
+  gsl_test_int (gsl_regls_discrep (1.0, 0.0, &lambda, w), GSL_EDOM, "%s %s discrep tau=0", pb->name, mname[method]);
+  gsl_test_int (gsl_regls_discrep (GSL_NAN, tau, &lambda, w), GSL_EDOM, "%s %s discrep delta=NaN", pb->name, mname[method]);
+
+  gsl_set_error_handler (old);
+
+  return s;
+}
+
 static int
 test_problem (const problem * pb, const int method, const double tol)
 {
@@ -556,6 +610,8 @@ test_problem (const problem * pb, const int method, const double tol)
     gsl_vector_free (grid);
     gsl_vector_free (vals);
   }
+
+  s += test_discrep (pb, method, tol, smax, x, w);
 
   gsl_regls_free (w);
   gsl_vector_free (x);
@@ -811,7 +867,7 @@ test_scaling (gsl_rng * r)
   gsl_matrix * L = gsl_matrix_calloc (N - 1, N);
   gsl_vector * x = gsl_vector_alloc (N);
   gsl_vector * grid = gsl_vector_alloc (ng);
-  double ref[6];
+  double ref[7];
   size_t i, k;
   int which, Lt;
 
@@ -833,7 +889,7 @@ test_scaling (gsl_rng * r)
               const double xs = (which == 0) ? scales[k] : 1.0;
               const double ys = (which == 1) ? scales[k] : 1.0;
               gsl_regls_workspace * w = gsl_regls_alloc (N);
-              double smax, lam_gcv, G, lam_c, lam_ml, lml, rnorm, snorm, dof, val[6];
+              double smax, lam_gcv, G, lam_c, lam_ml, lml, rnorm, snorm, dof, lam_d, val[7];
               int edge, s = 0;
               size_t j;
 
@@ -852,6 +908,7 @@ test_scaling (gsl_rng * r)
               s += gsl_regls_ml_max (GSL_REGLS_NOISE_PROFILE, 0.0, grid, &lam_ml, &lml, &edge, w);
               s += gsl_regls_dof (0.1 * smax, &dof, w);
               s += gsl_regls_solve (0.1 * smax, x, &rnorm, &snorm, w);
+              s += gsl_regls_discrep (rnorm, 1.0, &lam_d, w);
 
               gsl_test (s, "regls scaling L%d X*%g y*%g: status", Lt, xs, ys);
 
@@ -861,8 +918,12 @@ test_scaling (gsl_rng * r)
               val[3] = dof;
               val[4] = rnorm / ys;
               val[5] = snorm * xs / ys;
+              val[6] = lam_d / smax;
 
-              for (j = 0; j < 6; ++j)
+              /* the discrepancy principle recovers the lambda of the residual */
+              gsl_test_rel (val[6], 0.1, 1.0e-8, "regls scaling L%d X*%g y*%g: discrep", Lt, xs, ys);
+
+              for (j = 0; j < 7; ++j)
                 {
                   if (k == 0)
                     ref[j] = val[j];

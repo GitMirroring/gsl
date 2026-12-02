@@ -229,3 +229,33 @@ gsl_regls_complex_ml_max (const gsl_regls_noise_type noise, const double sigma,
 
   return regls_curve_ml_max (noise, sigma, lambda, lambda_max, logml_max, edge, &sp);
 }
+
+/*
+gsl_regls_complex_discrep()
+  Regularization parameter of the discrepancy principle: the lambda at
+which the residual norm of the regularized solution equals tau * delta
+
+Inputs: delta  - norm of the noise in the data (e.g. sigma sqrt(M))
+        tau    - safety factor, typically 1 to 1.1
+        lambda - (output) regularization parameter, 0 if the solution
+                 without regularization already has a residual norm of at
+                 least tau * delta
+        w      - workspace
+
+Return: GSL_SUCCESS, or GSL_EINVAL if tau * delta is not smaller than the
+residual norm as lambda -> infinity
+*/
+
+int
+gsl_regls_complex_discrep (const double delta, const double tau, double * lambda, gsl_regls_complex_workspace * w)
+{
+  int status = regls_prepare (0, w);
+  regls_spectrum sp;
+
+  if (status)
+    return status;
+
+  regls_get_spectrum (w, &sp);
+
+  return regls_curve_discrep (delta, tau, lambda, &sp);
+}

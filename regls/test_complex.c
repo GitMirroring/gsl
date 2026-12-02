@@ -514,6 +514,31 @@ test_cproblem (const cproblem * pb, const int m, const double tol)
             gsl_test_abs (fc, fr, 1.0e-6 * GSL_MAX (fabs (fr), 1.0), "%s: ML maximum value", desc);
           }
 
+        /* discrepancy principle: the residual norms of the two problems agree */
+        {
+          double l2[2], r2[2], s2[2];
+          gsl_vector_view l2v = gsl_vector_view_array (l2, 2);
+          gsl_vector_view r2v = gsl_vector_view_array (r2, 2);
+          gsl_vector_view s2v = gsl_vector_view_array (s2, 2);
+          double smax;
+
+          gsl_regls_smax (&smax, wr);
+          l2[0] = 1.0e-100 * smax;
+          l2[1] = 1.0e100 * smax;
+          gsl_regls_lcurve (&l2v.vector, &r2v.vector, &s2v.vector, wr);
+
+          if (r2[1] > r2[0] * (1.0 + 1.0e-8))
+            {
+              const double delta = 0.5 * (r2[0] + r2[1]);
+
+              status_c = gsl_regls_complex_discrep (delta, 1.0, &lc, wc);
+              status_r = gsl_regls_discrep (delta, 1.0, &lr, wr);
+              gsl_test (status_c != status_r, "%s: discrep status", desc);
+              if (status_c == 0 && status_r == 0)
+                gsl_test_rel (lc, lr, 1.0e-6, "%s: discrep lambda", desc);
+            }
+        }
+
         gsl_set_error_handler (old);
 
         /* truncated SVD: twice the rank, the same solution */

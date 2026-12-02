@@ -48,6 +48,8 @@ static int regls_curve_ml (const gsl_regls_noise_type noise, const double sigma,
 static int regls_curve_ml_max (const gsl_regls_noise_type noise, const double sigma,
                                const gsl_vector * lambda, double * lambda_max, double * logml_max,
                                int * edge, const regls_spectrum * sp);
+static int regls_curve_discrep (const double delta, const double tau, double * lambda,
+                                const regls_spectrum * sp);
 static void regls_scales (const regls_spectrum * sp, double * bscale, double * xscale);
 static void regls_lcurve_norms (const double lambda, double * rnorm, double * snorm,
                                 const regls_spectrum * sp);
@@ -60,6 +62,7 @@ static double crit_curvature (const double lambda, const void * params, const re
 static double regls_gcv_root (const double lambda, const void * params, const regls_spectrum * sp);
 static double regls_logml (const double lambda, const ml_params * mp, const regls_spectrum * sp);
 static double crit_ml (const double lambda, const void * params, const regls_spectrum * sp);
+static double regls_discrep_fn (const double t, const double target, const regls_spectrum * sp);
 
 static int
 regls_curve_lambda_grid (gsl_vector * lambda, const regls_spectrum * sp)
@@ -254,6 +257,147 @@ regls_curve_ml_max (const gsl_regls_noise_type noise, const double sigma,
   *logml_max = -f;
 
   return status;
+}
+
+/*
+regls_curve_discrep()
+  Discrepancy principle: the lambda at which the residual norm equals
+tau * delta,
+
+  rho(lambda) = || y - X x_lambda || = tau * delta
+
+rho(lambda) increases with lambda from rho(0) (no regularization; the
+components of the data with s_i = 0 and those outside the reduced system)
+to rho(inf) (x in the null space of L, or x = x0 for L of full column rank),
+so the solution is unique. It is found in t = log(lambda) by the Illinois
+variant of regula falsi, from a bracket expanded from s_max by factors of
+16.
+
+Inputs: delta  - norm of the noise, ||e|| (e.g. sigma sqrt(M))
+        tau    - safety factor (typically 1 to 1.1)
+        lambda - (output) regularization parameter; 0 if
+                 tau * delta <= rho(0)
+        sp     - spectrum
+
+Return: GSL_SUCCESS, or GSL_EINVAL if tau * delta >= rho(inf): no lambda
+gives a residual as large as the noise
+*/
+
+static int
+regls_curve_discrep (const double delta, const double tau, double * lambda,
+                     const regls_spectrum * sp)
+{
+  if (!(delta >= 0.0) || !gsl_finite (delta))
+    {
+      GSL_ERROR ("delta must be finite and non-negative", GSL_EDOM);
+    }
+  else if (!(tau > 0.0) || !gsl_finite (tau))
+    {
+      GSL_ERROR ("tau must be finite and positive", GSL_EDOM);
+    }
+  else
+    {
+      const double target = tau * delta;
+      const double tmin = log (GSL_DBL_MIN), tmax = log (GSL_DBL_MAX);
+      const double step = log (16.0);
+      double r0, rinf, snorm, smax = 0.0;
+      double a, b, fa, fb;
+      size_t i;
+      int side = 0;
+
+      regls_lcurve_norms (0.0, &r0, &snorm, sp);
+      regls_lcurve_norms (GSL_POSINF, &rinf, &snorm, sp);
+
+      if (target <= r0)
+        {
+          *lambda = 0.0;
+          return GSL_SUCCESS;
+        }
+      else if (target >= rinf)
+        {
+          GSL_ERROR ("tau * delta is not smaller than the residual norm for lambda -> infinity",
+                     GSL_EINVAL);
+        }
+
+      /* r0 < rinf, so some s_i > 0 */
+      for (i = 0; i < sp->ns; ++i)
+        smax = GSL_MAX (smax, gsl_vector_get (sp->S, i));
+
+      /* bracket [a, b] with fa <= 0 < fb */
+      a = b = log (smax);
+      fa = fb = regls_discrep_fn (a, target, sp);
+
+      if (fa > 0.0)
+        {
+          while (fa > 0.0 && a > tmin)
+            {
+              b = a;
+              fb = fa;
+              a = GSL_MAX (a - step, tmin);
+              fa = regls_discrep_fn (a, target, sp);
+            }
+
+          if (fa > 0.0)
+            {
+              /* the residual differs from rho(0) by less than its rounding
+                 errors for all representable lambda < s_max */
+              *lambda = exp (a);
+              return GSL_SUCCESS;
+            }
+        }
+      else
+        {
+          while (fb <= 0.0 && b < tmax)
+            {
+              a = b;
+              fa = fb;
+              b = GSL_MIN (b + step, tmax);
+              fb = regls_discrep_fn (b, target, sp);
+            }
+
+          if (fb <= 0.0)
+            {
+              *lambda = exp (b);
+              return GSL_SUCCESS;
+            }
+        }
+
+      /* Illinois iteration */
+      for (i = 0; i < 200 && fa != 0.0; ++i)
+        {
+          double c, fc;
+
+          if (b - a <= 4.0 * GSL_DBL_EPSILON * GSL_MAX (1.0, GSL_MAX (fabs (a), fabs (b))))
+            break;
+
+          c = (a * fb - b * fa) / (fb - fa);
+          if (!(c > a && c < b))
+            c = 0.5 * (a + b);
+
+          fc = regls_discrep_fn (c, target, sp);
+
+          if (fc <= 0.0)
+            {
+              a = c;
+              fa = fc;
+              if (side == -1)
+                fb *= 0.5;
+              side = -1;
+            }
+          else
+            {
+              b = c;
+              fb = fc;
+              if (side == 1)
+                fa *= 0.5;
+              side = 1;
+            }
+        }
+
+      *lambda = (fa == 0.0) ? exp (a) : exp (0.5 * (a + b));
+
+      return GSL_SUCCESS;
+    }
 }
 
 /*
@@ -676,4 +820,15 @@ crit_ml (const double lambda, const void * params, const regls_spectrum * sp)
 {
   const double l = regls_logml (lambda, (const ml_params *) params, sp);
   return gsl_isnan (l) ? GSL_POSINF : -l;
+}
+
+/* residual norm minus the target at lambda = exp(t) */
+static double
+regls_discrep_fn (const double t, const double target, const regls_spectrum * sp)
+{
+  double rnorm, snorm;
+
+  regls_lcurve_norms (exp (t), &rnorm, &snorm, sp);
+
+  return rnorm - target;
 }

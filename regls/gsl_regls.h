@@ -170,6 +170,7 @@ int gsl_regls_ml_curve (const gsl_regls_noise_type noise, const double sigma,
 int gsl_regls_ml_max (const gsl_regls_noise_type noise, const double sigma,
                       const gsl_vector * lambda, double * lambda_max, double * logml_max,
                       int * edge, gsl_regls_workspace * w);
+int gsl_regls_discrep (const double delta, const double tau, double * lambda, gsl_regls_workspace * w);
 
 /*
  * Complex regularized least squares, as gsl_regls_workspace: X, y, R, z,
@@ -281,6 +282,8 @@ int gsl_regls_complex_ml_curve (const gsl_regls_noise_type noise, const double s
 int gsl_regls_complex_ml_max (const gsl_regls_noise_type noise, const double sigma,
                               const gsl_vector * lambda, double * lambda_max, double * logml_max,
                               int * edge, gsl_regls_complex_workspace * w);
+int gsl_regls_complex_discrep (const double delta, const double tau, double * lambda,
+                               gsl_regls_complex_workspace * w);
 
 __END_DECLS
 

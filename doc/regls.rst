@@ -28,8 +28,8 @@ with a regularization matrix :math:`L` (the identity, a diagonal matrix, or
 a general :math:`P`-by-:math:`N` matrix of any :math:`P` and any rank), an
 optional prior mean
 :math:`x_0`, and the choice of the regularization parameter :math:`\lambda`
-by the L-curve, generalized cross validation (GCV) or the marginal
-likelihood. The system may be given as dense data, or as the triangular
+by the L-curve, generalized cross validation (GCV), the marginal
+likelihood or the discrepancy principle. The system may be given as dense data, or as the triangular
 factor accumulated with the routines of the previous chapter, so the same
 routines serve small and very large problems; the number of data may also
 be smaller than the number of parameters.
@@ -329,6 +329,29 @@ determine :math:`\lambda` at all.
    are the inverse variances of the full error budget, with
    :macro:`GSL_REGLS_NOISE_KNOWN`, avoid this.
 
+.. function:: int gsl_regls_discrep (const double delta, const double tau, double * lambda, gsl_regls_workspace * w)
+
+   This function chooses :math:`\lambda` by the discrepancy principle
+   (Morozov): the residual norm of the regularized solution is made equal to
+   the expected norm of the noise,
+
+   .. math:: || y - X x_\lambda || = \tau \delta
+
+   where :data:`delta` is the norm of the noise in the (weighted) data,
+   for example :math:`\delta = \sigma \sqrt{M}` for independent errors of
+   standard deviation :math:`\sigma` (or :math:`\sigma \sqrt{M - N}`, to
+   allow for the degrees of freedom of the fit; the choice is left to the
+   caller), and :data:`tau` :math:`\ge 1` is a safety factor, typically 1 to
+   1.1. The residual norm increases with :math:`\lambda`, so the solution is
+   unique; it is found by a root search on the spectrum of the standard
+   form, without a grid. If the residual norm without regularization is
+   already at least :math:`\tau \delta`, :data:`lambda` is set to 0. If
+   :math:`\tau \delta` is not smaller than the residual norm for
+   :math:`\lambda \to \infty` (the fit by the null space of :math:`L`
+   alone, or :math:`x = x_0`), no :math:`\lambda` satisfies the equation, and
+   the function returns :macro:`GSL_EINVAL`. The method needs a good estimate
+   of the noise level: an underestimate gives too little regularization.
+
 Diagnostics
 ===========
 
@@ -413,6 +436,7 @@ with :math:`M` complex data rows.
               int gsl_regls_complex_gcv_min (const gsl_vector * lambda, double * lambda_min, double * G_min, int * edge, gsl_regls_complex_workspace * w)
               int gsl_regls_complex_ml_curve (const gsl_regls_noise_type noise, const double sigma, const gsl_vector * lambda, gsl_vector * logml, gsl_regls_complex_workspace * w)
               int gsl_regls_complex_ml_max (const gsl_regls_noise_type noise, const double sigma, const gsl_vector * lambda, double * lambda_max, double * logml_max, int * edge, gsl_regls_complex_workspace * w)
+              int gsl_regls_complex_discrep (const double delta, const double tau, double * lambda, gsl_regls_complex_workspace * w)
 
    These functions compute the curves for the choice of :math:`\lambda` and
    their optima for a complex problem, with the conventions above.
@@ -432,6 +456,9 @@ References
   squares problems, BIT 17, 134-145, 1977.
 
 * P. C. Hansen, Rank-Deficient and Discrete Ill-Posed Problems, SIAM, 1998.
+
+* V. A. Morozov, On the solution of functional equations by the method of
+  regularization, Soviet Mathematics Doklady 7, 414-417, 1966.
 
 * G. Wahba, A comparison of GCV and GML for choosing the smoothing parameter
   in the generalized spline smoothing problem, Annals of Statistics 13,
