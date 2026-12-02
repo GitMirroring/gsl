@@ -35,8 +35,11 @@ gsl_multifit_wlinear (const gsl_matrix * X,
                       gsl_matrix * cov,
                       double *chisq, gsl_multifit_linear_workspace * work)
 {
+  /* singular values below max(n,p) * eps * s_0 are zero to within the
+   * rounding errors of the SVD, and are discarded */
+  const double tol = GSL_MAX (X->size1, X->size2) * GSL_DBL_EPSILON;
   size_t rank;
-  int status = gsl_multifit_wlinear_tsvd(X, w, y, GSL_DBL_EPSILON, c, cov, chisq, &rank, work);
+  int status = gsl_multifit_wlinear_tsvd(X, w, y, tol, c, cov, chisq, &rank, work);
 
   return status;
 }

@@ -315,8 +315,12 @@ These functions are declared in the header file :file:`gsl_multifit.h`.
    The best-fit is found by singular value decomposition of the matrix
    :data:`X` using the modified Golub-Reinsch SVD algorithm, with column
    scaling to improve the accuracy of the singular values. Any components
-   which have zero singular value (to machine precision) are discarded
-   from the fit.
+   which have zero singular value, to within the rounding errors of the
+   decomposition, are discarded from the fit: this is
+   :func:`gsl_multifit_linear_tsvd` with :math:`tol = \max(n,p) \epsilon`,
+   where :math:`\epsilon` is :macro:`GSL_DBL_EPSILON`. To use a different
+   tolerance, or to obtain the effective rank, call
+   :func:`gsl_multifit_linear_tsvd` directly.
 
 .. function:: int gsl_multifit_linear_tsvd (const gsl_matrix * X, const gsl_vector * y, const double tol, gsl_vector * c, gsl_matrix * cov, double * chisq, size_t * rank, gsl_multifit_linear_workspace * work)
 
@@ -348,6 +352,8 @@ These functions are declared in the header file :file:`gsl_multifit.h`.
    desired, it can be computed from the expression :math:`R^2 = 1 - \chi^2 / WTSS`,
    where the weighted total sum of squares (WTSS) of the
    observations :data:`y` may be computed from :func:`gsl_stats_wtss`.
+   Singular values are discarded as in :func:`gsl_multifit_linear`: this
+   is :func:`gsl_multifit_wlinear_tsvd` with :math:`tol = \max(n,p) \epsilon`.
 
 .. function:: int gsl_multifit_wlinear_tsvd (const gsl_matrix * X, const gsl_vector * w, const gsl_vector * y, const double tol, gsl_vector * c, gsl_matrix * cov, double * chisq, size_t * rank, gsl_multifit_linear_workspace * work)
 
