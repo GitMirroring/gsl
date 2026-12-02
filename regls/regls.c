@@ -619,6 +619,59 @@ gsl_regls_set_L (const gsl_matrix * L, gsl_regls_workspace * w)
     }
 }
 
+/*
+gsl_regls_L_deriv()
+  Difference operator of order k on a regular grid, the discrete
+approximation of the k-th derivative (up to a factor h^k): row i of the
+(N-k)-by-N matrix L has the entries
+
+  L(i, i+j) = (-1)^(k-j) binomial(k, j),  j = 0, ..., k
+
+(k = 1: [ -1 1 ], k = 2: [ 1 -2 1 ]); k = 0 gives the identity
+
+Inputs: k - order
+        L - (output) (N-k)-by-N matrix, N > k
+
+Return: success/error
+
+Notes:
+1) The coefficients are computed exactly in double precision for k <= 54
+*/
+
+int
+gsl_regls_L_deriv (const size_t k, gsl_matrix * L)
+{
+  const size_t N = L->size2;
+
+  if (N <= k)
+    {
+      GSL_ERROR ("L must have more columns than the order k", GSL_EBADLEN);
+    }
+  else if (L->size1 != N - k)
+    {
+      GSL_ERROR ("L must be (N-k)-by-N", GSL_EBADLEN);
+    }
+  else
+    {
+      double c = (k % 2 == 0) ? 1.0 : -1.0; /* (-1)^k binomial(k, 0) */
+      size_t j;
+
+      gsl_matrix_set_zero (L);
+
+      for (j = 0; j <= k; ++j)
+        {
+          gsl_vector_view d = gsl_matrix_superdiagonal (L, j);
+
+          gsl_vector_set_all (&d.vector, c);
+
+          /* (-1)^(k-j-1) binomial(k, j+1) */
+          c = -c * (double) (k - j) / (double) (j + 1);
+        }
+
+      return GSL_SUCCESS;
+    }
+}
+
 /* prior mean x0 (NULL: x0 = 0) */
 int
 gsl_regls_set_prior (const gsl_vector * x0, gsl_regls_workspace * w)

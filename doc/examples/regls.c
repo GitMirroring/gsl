@@ -50,7 +50,7 @@ main (void)
   gsl_matrix * X = gsl_matrix_alloc (M, N);
   gsl_vector * y = gsl_vector_alloc (M);
   gsl_vector * f = gsl_vector_alloc (N);
-  gsl_matrix * L = gsl_matrix_calloc (N - 2, N);
+  gsl_matrix * L = gsl_matrix_alloc (N - 2, N);
   gsl_vector * grid = gsl_vector_alloc (ngrid);
   gsl_matrix * x = gsl_matrix_alloc (N, 4);
   gsl_regls_workspace * w = gsl_regls_alloc (N);
@@ -81,13 +81,8 @@ main (void)
       gsl_vector_set (y, i, yi + gsl_ran_gaussian (r, sigma));
     }
 
-  /* L = second differences, which penalizes curvature */
-  for (i = 0; i < N - 2; ++i)
-    {
-      gsl_matrix_set (L, i, i, 1.0);
-      gsl_matrix_set (L, i, i + 1, -2.0);
-      gsl_matrix_set (L, i, i + 2, 1.0);
-    }
+  /* L = second differences, which penalize curvature */
+  gsl_regls_L_deriv (2, L);
 
   gsl_regls_set_dense (X, y, NULL, w);
   gsl_regls_set_L (L, w);

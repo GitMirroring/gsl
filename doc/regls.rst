@@ -211,6 +211,25 @@ Setting up the problem
    dependent rows and zero rows. A matrix which is zero is an error
    (:macro:`GSL_EINVAL`).
 
+   A weighted sum of several penalties,
+   :math:`\sum_j \alpha_j^2 \| L_j x \|^2` (for example a Sobolev norm,
+   with :math:`L_j` the difference operators of several orders), is set by
+   stacking the matrices :math:`\alpha_j L_j` into one matrix :data:`L`,
+   since :math:`\| L x \|^2` is then the sum.
+
+.. function:: int gsl_regls_L_deriv (const size_t k, gsl_matrix * L)
+
+   This function stores in the :math:`(N-k)`-by-:math:`N` matrix :data:`L`
+   the difference operator of order :data:`k` on a regular grid, which
+   approximates the :math:`k`-th derivative (up to the factor :math:`h^k` of
+   the grid spacing :math:`h`): row :math:`i` has the entries
+   :math:`(-1)^{k-j} \binom{k}{j}` in columns :math:`i+j`,
+   :math:`j = 0, \dots, k`, e.g. :math:`(-1, 1)` for :math:`k = 1` and
+   :math:`(1, -2, 1)` for :math:`k = 2`; :math:`k = 0` gives the identity.
+   Its null space is the polynomials of degree less than :math:`k`, which
+   are not penalized. It is the same matrix as that of
+   :func:`gsl_multifit_linear_Lk`.
+
 .. function:: int gsl_regls_set_prior (const gsl_vector * x0, gsl_regls_workspace * w)
 
    This function sets the prior mean :data:`x0`, or no prior mean if

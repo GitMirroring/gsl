@@ -173,6 +173,42 @@ blocks are folded in with :func:`gsl_linalg_complex_QR_UR_decomp`.
    :func:`gsl_tsqr_matrix_ptr`, :func:`gsl_tsqr_nrows`,
    :func:`gsl_tsqr_rnorm` and :func:`gsl_tsqr_solve`.
 
+Examples
+========
+
+The following program fits a Chebyshev series of degree 15,
+
+.. math:: f(t) = \sum_{j=0}^{15} c_j T_j(t), \quad c_j = {1 \over 1 + j^2}
+
+to :math:`n = 10^6` samples :math:`y_i = f(t_i) + e_i` at random points
+:math:`t_i` of :math:`[-1,1]`, with noise of standard deviation
+:math:`\sigma = 0.1`. The samples are generated and folded into the factor
+in blocks of 1000 rows, so the :math:`n`-by-16 matrix is never stored. The
+first half of the data is accumulated in one workspace and the second half
+in another, as two threads would do, and the factors are combined with
+:func:`gsl_tsqr_merge`.
+
+The factor is then passed to :func:`gsl_regls_set_tsqr` to check whether the
+fit needs regularization. It does not: the minimum of the GCV function lies
+at the smallest :math:`\lambda` of the grid returned by
+:func:`gsl_regls_lambda_grid` (the smallest singular value, signalled by
+:data:`edge` = -1), and the residual norm of the least squares solution
+already exceeds the noise level :math:`\sigma \sqrt{n}`, so the
+discrepancy principle gives :math:`\lambda = 0`. The program is given below.
+
+.. include:: examples/tsqr.c
+   :code:
+
+Its output is
+
+.. include:: examples/tsqr.txt
+   :code:
+
+The system is well conditioned, and the residual norm estimates
+:math:`\sigma` to 4 digits. The largest coefficient error is about three
+times the standard error :math:`\sigma \sqrt{2/n} \approx 1.4 \times
+10^{-4}` of the coefficients, as expected for the largest of 16 errors.
+
 References
 ==========
 

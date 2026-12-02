@@ -1234,6 +1234,115 @@ test_errors_state (gsl_rng * r)
 
 #include "test_complex.c"
 
+/*
+gsl_regls_L_deriv(): the stencils of low orders, L_k applied to the powers
+t^m on the integer grid (exactly 0 for m < k and k! for m = k), the
+coefficients for k up to 54 against Pascal's triangle, and the size checks
+*/
+static void
+test_L_deriv (void)
+{
+  const double stencil[5][5] = { { 1, 0, 0, 0, 0 }, { -1, 1, 0, 0, 0 }, { 1, -2, 1, 0, 0 },
+                                 { -1, 3, -3, 1, 0 }, { 1, -4, 6, -4, 1 } };
+  const size_t N = 20;
+  size_t k, i, j, m;
+
+  for (k = 0; k <= 4; ++k)
+    {
+      gsl_matrix * L = gsl_matrix_alloc (N - k, N);
+      int ok = 1;
+
+      gsl_test (gsl_regls_L_deriv (k, L), "regls L_deriv k=%lu status", (unsigned long) k);
+
+      for (i = 0; i < N - k; ++i)
+        for (j = 0; j < N; ++j)
+          {
+            const double e = (j >= i && j <= i + k) ? stencil[k][j - i] : 0.0;
+            ok &= (gsl_matrix_get (L, i, j) == e);
+          }
+
+      gsl_test (!ok, "regls L_deriv k=%lu stencil", (unsigned long) k);
+      gsl_matrix_free (L);
+    }
+
+  for (k = 1; k <= 6; ++k)
+    {
+      gsl_matrix * L = gsl_matrix_alloc (N - k, N);
+      gsl_vector * v = gsl_vector_alloc (N);
+      gsl_vector * Lv = gsl_vector_alloc (N - k);
+      double kfact = 1.0;
+
+      for (i = 2; i <= k; ++i)
+        kfact *= (double) i;
+
+      gsl_regls_L_deriv (k, L);
+
+      for (m = 0; m <= k; ++m)
+        {
+          int ok = 1;
+
+          for (i = 0; i < N; ++i)
+            gsl_vector_set (v, i, gsl_pow_uint ((double) i, (unsigned int) m));
+
+          gsl_blas_dgemv (CblasNoTrans, 1.0, L, v, 0.0, Lv);
+
+          for (i = 0; i < N - k; ++i)
+            ok &= (gsl_vector_get (Lv, i) == ((m < k) ? 0.0 : kfact));
+
+          gsl_test (!ok, "regls L_deriv k=%lu applied to t^%lu", (unsigned long) k, (unsigned long) m);
+        }
+
+      gsl_matrix_free (L);
+      gsl_vector_free (v);
+      gsl_vector_free (Lv);
+    }
+
+  /* coefficients against Pascal's triangle (sums of integers below 2^53) */
+  {
+    const size_t kmax = 54;
+    gsl_vector * row = gsl_vector_calloc (kmax + 1);
+    gsl_matrix * L = gsl_matrix_alloc (1, kmax + 1);
+
+    gsl_vector_set (row, 0, 1.0);
+
+    for (k = 1; k <= kmax; ++k)
+      {
+        gsl_matrix_view Lk = gsl_matrix_submatrix (L, 0, 0, 1, k + 1);
+        int ok = 1;
+
+        for (j = k; j > 0; --j)
+          gsl_vector_set (row, j, gsl_vector_get (row, j) + gsl_vector_get (row, j - 1));
+
+        gsl_regls_L_deriv (k, &Lk.matrix);
+
+        for (j = 0; j <= k; ++j)
+          {
+            const double sign = ((k - j) % 2 == 0) ? 1.0 : -1.0;
+            ok &= (gsl_matrix_get (&Lk.matrix, 0, j) == sign * gsl_vector_get (row, j));
+          }
+
+        gsl_test (!ok, "regls L_deriv k=%lu binomial coefficients", (unsigned long) k);
+      }
+
+    gsl_vector_free (row);
+    gsl_matrix_free (L);
+  }
+
+  /* sizes */
+  {
+    gsl_matrix * L1 = gsl_matrix_alloc (N - 1, N);
+    gsl_matrix * L2 = gsl_matrix_alloc (3, 3);
+    gsl_error_handler_t * old = gsl_set_error_handler_off ();
+
+    gsl_test_int (gsl_regls_L_deriv (2, L1), GSL_EBADLEN, "regls L_deriv wrong number of rows");
+    gsl_test_int (gsl_regls_L_deriv (3, L2), GSL_EBADLEN, "regls L_deriv k >= N");
+
+    gsl_set_error_handler (old);
+    gsl_matrix_free (L1);
+    gsl_matrix_free (L2);
+  }
+}
+
 int
 main (void)
 {
@@ -1379,6 +1488,7 @@ main (void)
   test_scaling (r);
   test_multi_rhs (r);
   test_errors_state (r);
+  test_L_deriv ();
   test_complex (r);
 
   gsl_rng_free (r);

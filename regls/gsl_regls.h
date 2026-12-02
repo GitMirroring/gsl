@@ -141,6 +141,7 @@ int gsl_regls_set_dense (const gsl_matrix * X, const gsl_vector * y, const gsl_v
 int gsl_regls_set_L_identity (gsl_regls_workspace * w);
 int gsl_regls_set_L_diag (const gsl_vector * d, gsl_regls_workspace * w);
 int gsl_regls_set_L (const gsl_matrix * L, gsl_regls_workspace * w);
+int gsl_regls_L_deriv (const size_t k, gsl_matrix * L);
 int gsl_regls_set_prior (const gsl_vector * x0, gsl_regls_workspace * w);
 
 int gsl_regls_solve (const double lambda, gsl_vector * x, double * rnorm, double * snorm,

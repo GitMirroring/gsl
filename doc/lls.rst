@@ -803,7 +803,7 @@ squares problem are as follows:
 
    This function computes the discrete approximation to the derivative operator :math:`L_k` of
    order :data:`k` on a regular grid of :data:`p` points and stores it in :data:`L`. The dimensions of :data:`L` are
-   :math:`(p-k)`-by-:math:`p`.
+   :math:`(p-k)`-by-:math:`p`. The same matrix is computed by :func:`gsl_regls_L_deriv`.
 
 .. function:: int gsl_multifit_linear_Lsobolev (const size_t p, const size_t kmax, const gsl_vector * alpha, gsl_matrix * L, gsl_multifit_linear_workspace * work)
 

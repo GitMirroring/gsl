@@ -1,0 +1,8 @@
+rows accumulated            = 1000000
+reciprocal condition number = 1.5652e-01
+residual norm               = 1.000237e+02
+estimated sigma             = 1.000245e-01
+max coefficient error       = 4.2352e-04
+GCV lambda                  = 2.3359e+02 (edge = -1, grid from 2.3359e+02)
+discrepancy lambda          = 0.0000e+00
+max change of coefficients  = 0.0000e+00
