@@ -3,6 +3,8 @@
    single: least squares, large systems
    single: QR decomposition, sequential (TSQR)
 
+.. _chap_tsqr:
+
 ***************************
 Sequential QR Accumulation
 ***************************

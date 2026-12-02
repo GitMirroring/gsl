@@ -399,6 +399,15 @@ These functions are declared in the header file :file:`gsl_multifit.h`.
 Regularized regression
 ======================
 
+.. note::
+
+   The regularized least squares functions of :ref:`chap_regls` handle a
+   general regularization matrix :math:`L` (of any shape and rank) and a prior
+   mean without the explicit standard form steps below, accumulate the data
+   in blocks, and choose :math:`\lambda` by the L-curve, GCV or the marginal
+   likelihood. They are recommended for new code; the functions of this
+   section remain available.
+
 Ordinary weighted least squares models seek a solution vector :math:`c`
 which minimizes the residual
 
@@ -1164,6 +1173,14 @@ having very little or no effect on the fitted model.
 Large dense linear systems
 ==========================
 
+.. note::
+
+   For new code, the TSQR accumulation of :ref:`chap_tsqr` together with the
+   regularized least squares functions of :ref:`chap_regls` offer the same
+   capabilities with a general regularization matrix, several right hand
+   sides and merging of accumulations; the TSQR type below is implemented
+   with them.
+
 This module is concerned with solving large dense least squares systems
 :math:`X c = y` where the :math:`n`-by-:math:`p` matrix
 :math:`X` has :math:`n >> p` (ie: many more rows than columns).
@@ -1495,6 +1512,8 @@ Large Dense Linear Least Squares Routines
          general purpose choice for large systems, but requires about
          twice as many operations as the normal equations method for
          :math:`n >> p`. The size of this workspace is :math:`O(p^2)`.
+         It uses :ref:`gsl_tsqr <chap_tsqr>` for the accumulation and
+         :ref:`gsl_regls <chap_regls>` for the solutions and the L-curve.
 
 .. function:: void gsl_multilarge_linear_free (gsl_multilarge_linear_workspace * w)
 
@@ -1620,9 +1639,10 @@ Large Dense Linear Least Squares Routines
 
    This function computes the reciprocal condition number, stored in
    :data:`rcond`, of the least squares matrix after it has been accumulated
-   into the workspace :data:`work`. For the TSQR algorithm, this is
-   accomplished by calculating the SVD of the :math:`R` factor, which
-   has the same singular values as the matrix :math:`X`. For the normal
+   into the workspace :data:`work`. For the TSQR algorithm, this is an
+   estimate of the reciprocal condition number of the triangular factor
+   :math:`R` in the 1-norm (see :func:`gsl_linalg_tri_rcond`), of the same
+   order of magnitude as that of :math:`X` in the 2-norm. For the normal
    equations method, this is done by computing the eigenvalues of
    :math:`X^T X`, which could be inaccurate for ill-conditioned matrices
    :math:`X`.
