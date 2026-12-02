@@ -632,7 +632,9 @@ squares problem are as follows:
    The residual norm :math:`|| \tilde{y} - \tilde{X} \tilde{c} || = ||y - X c||_W`
    is returned in :data:`rnorm`.
    The solution norm :math:`|| \tilde{c} || = ||L c||` is returned in
-   :data:`snorm`.
+   :data:`snorm`. For :math:`\lambda = 0`, singular values below
+   :math:`\max(m,p) \epsilon s_0` are discarded, as in
+   :func:`gsl_multifit_linear`.
 
 .. function:: int gsl_multifit_linear_genform1 (const gsl_vector * L, const gsl_vector * cs, gsl_vector * c, gsl_multifit_linear_workspace * work)
 

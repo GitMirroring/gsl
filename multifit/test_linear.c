@@ -148,6 +148,40 @@ test_rank_deficient(void)
 
   gsl_test_rel (chisq, chisq_expected, 1.0e-10, "rank deficient wlinear: chisq");
 
+  /*
+   * gsl_multifit_linear_solve with lambda = 0, on the SVD of X without
+   * balancing: the solution must be the minimum norm solution. The null
+   * space of X is spanned by v = (1, ..., 1, -1, ..., -1) (na ones), so the
+   * minimum norm solution is any least squares solution (here that of
+   * gsl_multifit_linear) minus its component along v.
+   */
+  {
+    double rnorm, snorm, vc = 0.0;
+
+    gsl_multifit_linear (X, y, c_expected, cov, &chisq, work);
+
+    for (j = 0; j < p; ++j)
+      vc += (j < na ? 1.0 : -1.0) * gsl_vector_get (c_expected, j);
+
+    for (j = 0; j < p; ++j)
+      {
+        double *cj = gsl_vector_ptr (c_expected, j);
+
+        *cj -= (j < na ? 1.0 : -1.0) * vc / (double) p;
+      }
+
+    gsl_multifit_linear_svd (X, work);
+    gsl_multifit_linear_solve (0.0, X, y, c, &rnorm, &snorm, work);
+
+    for (j = 0; j < p; ++j)
+      {
+        gsl_test_rel (gsl_vector_get (c, j), gsl_vector_get (c_expected, j), 1.0e-10,
+                      "rank deficient linear_solve: c[%zu]", j);
+      }
+
+    gsl_test_rel (rnorm * rnorm, chisq, 1.0e-10, "rank deficient linear_solve: rnorm");
+  }
+
   gsl_matrix_free (X);
   gsl_vector_free (y);
   gsl_vector_free (w);

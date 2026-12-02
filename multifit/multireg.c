@@ -49,10 +49,13 @@ gsl_multifit_linear_solve (const double lambda,
                            double *snorm,
                            gsl_multifit_linear_workspace * work)
 {
+  /* for lambda = 0, singular values below max(n,p) * eps * s_0 are zero to
+   * within the rounding errors of the SVD, and are discarded */
+  const double tol = GSL_MAX (X->size1, X->size2) * GSL_DBL_EPSILON;
   size_t rank;
   int status;
 
-  status = multifit_linear_solve(X, y, GSL_DBL_EPSILON, lambda, &rank, c,
+  status = multifit_linear_solve(X, y, tol, lambda, &rank, c,
                                  rnorm, snorm, work);
 
   return status;
