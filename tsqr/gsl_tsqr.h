@@ -48,6 +48,7 @@ typedef struct
   size_t nrows;      /* number of rows accumulated */
   gsl_matrix * R;    /* (N+k)-by-(N+k) upper triangular factor of [ A B ] */
   gsl_matrix * T;    /* block reflector, nb-by-(N+k) */
+  gsl_vector * work; /* workspace of the condition estimate, 3N */
 } gsl_tsqr_workspace;
 
 gsl_tsqr_workspace * gsl_tsqr_alloc (const size_t N, const size_t k);
@@ -60,6 +61,7 @@ const gsl_matrix * gsl_tsqr_matrix_ptr (const gsl_tsqr_workspace * w);
 size_t gsl_tsqr_nrows (const gsl_tsqr_workspace * w);
 double gsl_tsqr_rnorm (const size_t i, const gsl_tsqr_workspace * w);
 int gsl_tsqr_solve (const size_t i, gsl_vector * x, double * rnorm, const gsl_tsqr_workspace * w);
+int gsl_tsqr_rcond (double * rcond, gsl_tsqr_workspace * w);
 
 /* the complex version: A, B and the factor are complex */
 typedef struct
@@ -69,6 +71,7 @@ typedef struct
   size_t nrows;              /* number of rows accumulated */
   gsl_matrix_complex * R;    /* (N+k)-by-(N+k) upper triangular factor of [ A B ] */
   gsl_matrix_complex * T;    /* block reflector, nb-by-(N+k) */
+  gsl_vector * work;         /* workspace of the condition estimate, 6N */
 } gsl_tsqr_complex_workspace;
 
 gsl_tsqr_complex_workspace * gsl_tsqr_complex_alloc (const size_t N, const size_t k);
@@ -81,6 +84,7 @@ const gsl_matrix_complex * gsl_tsqr_complex_matrix_ptr (const gsl_tsqr_complex_w
 size_t gsl_tsqr_complex_nrows (const gsl_tsqr_complex_workspace * w);
 double gsl_tsqr_complex_rnorm (const size_t i, const gsl_tsqr_complex_workspace * w);
 int gsl_tsqr_complex_solve (const size_t i, gsl_vector_complex * x, double * rnorm, const gsl_tsqr_complex_workspace * w);
+int gsl_tsqr_complex_rcond (double * rcond, gsl_tsqr_complex_workspace * w);
 
 __END_DECLS
 

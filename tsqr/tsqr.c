@@ -86,6 +86,13 @@ gsl_tsqr_alloc (const size_t N, const size_t k)
       GSL_ERROR_NULL ("failed to allocate T matrix", GSL_ENOMEM);
     }
 
+  w->work = gsl_vector_alloc (3 * N);
+  if (w->work == NULL)
+    {
+      gsl_tsqr_free (w);
+      GSL_ERROR_NULL ("failed to allocate work vector", GSL_ENOMEM);
+    }
+
   w->nrows = 0;
 
   return w;
@@ -102,6 +109,9 @@ gsl_tsqr_free (gsl_tsqr_workspace * w)
 
   if (w->T)
     gsl_matrix_free (w->T);
+
+  if (w->work)
+    gsl_vector_free (w->work);
 
   free (w);
 }
@@ -292,5 +302,33 @@ gsl_tsqr_solve (const size_t i, gsl_vector * x, double * rnorm, const gsl_tsqr_w
       *rnorm = gsl_tsqr_rnorm (i, w);
 
       return GSL_SUCCESS;
+    }
+}
+
+/*
+gsl_tsqr_rcond()
+  Estimate of the reciprocal condition number of R in the 1-norm (that of
+A up to a factor of order N in the 2-norm)
+
+Inputs: rcond - (output) 1 / (||R||_1 ||R^{-1}||_1); 0 if fewer than N rows
+                were accumulated or R is singular
+        w     - workspace
+
+Return: success/error
+*/
+
+int
+gsl_tsqr_rcond (double * rcond, gsl_tsqr_workspace * w)
+{
+  if (w->nrows < w->N)
+    {
+      *rcond = 0.0;
+      return GSL_SUCCESS;
+    }
+  else
+    {
+      gsl_matrix_const_view R = gsl_matrix_const_submatrix (w->R, 0, 0, w->N, w->N);
+
+      return gsl_linalg_tri_rcond (CblasUpper, &R.matrix, rcond, w->work);
     }
 }

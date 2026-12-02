@@ -235,3 +235,103 @@ test_tsqr_complex_singular (gsl_rng * r)
   gsl_tsqr_complex_free (w);
   gsl_vector_complex_free (x);
 }
+
+/* exact reciprocal 1-norm condition number of the upper triangle of R */
+static double
+exact_complex_rcond (const gsl_matrix_complex * R)
+{
+  const size_t N = R->size1;
+  gsl_matrix_complex * Ri = gsl_matrix_complex_calloc (N, N);
+  double nr = 0.0, ni = 0.0;
+  size_t i, j;
+
+  gsl_matrix_complex_tricpy (CblasUpper, CblasNonUnit, Ri, R);
+  gsl_linalg_complex_tri_invert (CblasUpper, CblasNonUnit, Ri);
+
+  for (j = 0; j < N; ++j)
+    {
+      double sr = 0.0, si = 0.0;
+
+      for (i = 0; i <= j; ++i)
+        {
+          sr += gsl_complex_abs (gsl_matrix_complex_get (R, i, j));
+          si += gsl_complex_abs (gsl_matrix_complex_get (Ri, i, j));
+        }
+
+      nr = GSL_MAX (nr, sr);
+      ni = GSL_MAX (ni, si);
+    }
+
+  gsl_matrix_complex_free (Ri);
+
+  return 1.0 / (nr * ni);
+}
+
+/*
+complex condition estimate: within a small factor of the exact value (the
+estimate of ||R^{-1}||_1 works on the real 2N-by-2N embedding, whose 1-norm
+is within sqrt(2) of the complex one), and 0 for too few rows or an exactly
+singular R
+*/
+static void
+test_tsqr_complex_rcond (gsl_rng * r)
+{
+  const size_t N = 20, M = 60;
+  const double grades[] = { 0.0, 4.0, 12.0 };
+  gsl_matrix_complex * AB = gsl_matrix_complex_alloc (M, N + 1);
+  gsl_tsqr_complex_workspace * w = gsl_tsqr_complex_alloc (N, 1);
+  size_t g, j;
+
+  for (g = 0; g < sizeof (grades) / sizeof (grades[0]); ++g)
+    {
+      double rcond, exact;
+
+      random_complex_matrix (AB, r);
+      for (j = 0; j < N; ++j)
+        {
+          gsl_vector_complex_view c = gsl_matrix_complex_column (AB, j);
+          gsl_blas_zdscal (pow (10.0, -grades[g] * (double) j / (double) (N - 1)), &c.vector);
+        }
+
+      gsl_tsqr_complex_reset (w);
+      accumulate_complex_rows (AB, 0, M, 7, w);
+      gsl_test (gsl_tsqr_complex_rcond (&rcond, w), "complex tsqr rcond grade %g status", grades[g]);
+
+      {
+        gsl_matrix_complex_const_view R = gsl_matrix_complex_const_submatrix (gsl_tsqr_complex_matrix_ptr (w), 0, 0, N, N);
+        exact = exact_complex_rcond (&R.matrix);
+      }
+
+      gsl_test (!(rcond >= exact / 2.0 && rcond <= 20.0 * exact),
+                "complex tsqr rcond grade %g: estimate %g, exact %g", grades[g], rcond, exact);
+    }
+
+  /* fewer than N rows */
+  {
+    double rcond = -1.0;
+    gsl_matrix_complex_view blk = gsl_matrix_complex_submatrix (AB, 0, 0, N - 1, N + 1);
+
+    random_complex_matrix (AB, r);
+    gsl_tsqr_complex_reset (w);
+    gsl_tsqr_complex_accumulate (&blk.matrix, w);
+    gsl_test (gsl_tsqr_complex_rcond (&rcond, w), "complex tsqr rcond fewer rows status");
+    gsl_test (rcond != 0.0, "complex tsqr rcond fewer rows: %g", rcond);
+  }
+
+  /* a zero column */
+  {
+    double rcond = -1.0;
+    gsl_vector_complex_view c;
+
+    random_complex_matrix (AB, r);
+    c = gsl_matrix_complex_column (AB, 3);
+    gsl_vector_complex_set_zero (&c.vector);
+    gsl_tsqr_complex_reset (w);
+    accumulate_complex_rows (AB, 0, M, 13, w);
+    gsl_test (gsl_tsqr_complex_rcond (&rcond, w), "complex tsqr rcond zero column status");
+    gsl_test (rcond != 0.0, "complex tsqr rcond zero column: %g", rcond);
+  }
+
+  gsl_matrix_complex_free (AB);
+  gsl_tsqr_complex_free (w);
+}

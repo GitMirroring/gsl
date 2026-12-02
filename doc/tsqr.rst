@@ -119,9 +119,21 @@ Results
    :math:`A x = B_i` for right hand side :math:`i < k`, by solving
    :math:`R x = (Q^T B)_i`, and its residual norm :data:`rnorm`. It returns
    :macro:`GSL_ESING` if fewer than :math:`N` rows were accumulated or
-   :math:`R` has a zero diagonal element. For ill-conditioned or
-   underdetermined systems, use the regularized solutions of
-   :ref:`chap_regls`.
+   :math:`R` has a zero diagonal element. An ill-conditioned :math:`R` is
+   not an error, but the solution loses about :math:`\log_{10}` of the
+   condition number in significant digits relative to the data (up to twice
+   as many for a large residual, as for any least squares solution): compare
+   :func:`gsl_tsqr_rcond` with the relative accuracy of the data. For
+   ill-conditioned or underdetermined systems, use the regularized solutions
+   of :ref:`chap_regls`.
+
+.. function:: int gsl_tsqr_rcond (double * rcond, gsl_tsqr_workspace * w)
+
+   This function computes an estimate of the reciprocal condition number
+   :math:`1 / (\|R\|_1 \|R^{-1}\|_1)` of :math:`R`, stored in :data:`rcond`
+   (see :func:`gsl_linalg_tri_rcond`). It is of the same order of magnitude
+   as the reciprocal condition number of :math:`A` in the 2-norm. It is 0 if
+   fewer than :math:`N` rows were accumulated or :math:`R` is singular.
 
 Complex systems
 ===============
@@ -154,6 +166,7 @@ blocks are folded in with :func:`gsl_linalg_complex_QR_UR_decomp`.
               size_t gsl_tsqr_complex_nrows (const gsl_tsqr_complex_workspace * w)
               double gsl_tsqr_complex_rnorm (const size_t i, const gsl_tsqr_complex_workspace * w)
               int gsl_tsqr_complex_solve (const size_t i, gsl_vector_complex * x, double * rnorm, const gsl_tsqr_complex_workspace * w)
+              int gsl_tsqr_complex_rcond (double * rcond, gsl_tsqr_complex_workspace * w)
 
    These functions return the factor, the number of rows and the residual
    norm, and compute the least squares solution, as
