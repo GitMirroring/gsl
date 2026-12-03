@@ -1031,6 +1031,14 @@ significant bits.
    RUNIF. A generalization of the generator to 32 bits is provided by
    :data:`gsl_rng_uni32`.  The original source code is available from NETLIB.
 
+   Only small seeds give distinct sequences.  For :data:`gsl_rng_uni`
+   all seeds of 16383 or more give the same sequence; on platforms where
+   :code:`unsigned long int` is 32 bits wide, the seeds :math:`2^{31}` to
+   :math:`2^{31} + 16382` instead give the sequences of the seeds 0 to
+   16382.  For :data:`gsl_rng_uni32` all seeds of :math:`2^{31} - 1` or
+   more give the same sequence, and the seeds :math:`2k-1` and :math:`2k`
+   give the same sequence.
+
 .. var:: gsl_rng_type * gsl_rng_slatec
 
    This is the SLATEC random number generator RAND. It is ancient.  The
@@ -1060,6 +1068,11 @@ significant bits.
 
    * W. Petersen, "Lagged Fibonacci Random Number Generators for the NEC
      SX-3", International Journal of High Speed Computing (1994).
+
+   The seeding procedure uses the seed modulo :math:`31329 = 177^2`, so
+   nonzero seeds which differ by a multiple of 31329 give the same
+   sequence.  Seeds of :math:`2^{31}` or more give different sequences on
+   platforms where :code:`unsigned long int` is 32 and 64 bits wide.
 
 .. var:: gsl_rng_type * gsl_rng_knuthran2
 
@@ -1157,8 +1170,8 @@ stronger decorrelation).  The speed is given only as a class: the
 :code:`mt19937`, the *slow* ones (the RANLUX family) roughly 5 to 40
 times as long, as measured on x86-64.  Absolute times, and the ratios
 within each class, depend on the processor, the compiler and its
-options, so they are best measured on the machine in question with the
-example program below.
+options; where the speed of the generator matters, measure it in the
+application itself.
 
 .. list-table::
    :header-rows: 1
@@ -1230,16 +1243,6 @@ and :code:`mt19937` 624 words, while :code:`taus2`, :code:`taus113` and
 cost grows with the luxury level; :code:`ranluxpp`, which advances 2048
 steps with one multiplication, was 2 to 4 times faster than
 :code:`ranlxd2` in our measurements, at a much higher luxury level.
-
-The following program measures the time per number of these generators
-on the machine where it is run, and the time per double relative to
-:code:`mt19937`.  On processors which change their clock frequency or
-have cores of different speeds, the times vary between runs; repeat the
-measurement, or run the program on a fixed core (e.g. with
-:code:`taskset` on Linux), to obtain stable results.
-
-.. include:: examples/rngbench.c
-   :code:
 
 Examples
 ========

@@ -22,6 +22,18 @@ for many functions which modify the state.  (Applies to both qrng and rng)
 Takuji Nishimura, ACM Transactions on Modeling and Computer
 Simulation, Volumen 10, No 4, October 2000, p 348--357
 
+* Seeds and platforms (measured 2026-12 on 32-bit ARM against x86-64,
+3017 seeds below 2^32, all generators).  Only three generators give
+different sequences for the same seed on 32-bit and 64-bit platforms:
+ran3 for every seed above 161803398 (M_SEED - s wraps modulo
+ULONG_MAX + 1 in ran3_set), zuf for seeds >= 2^31 (the seed is
+converted to long), and uni for seeds 2^31 .. 2^31 + 16382 (2*s+1
+wraps).  Documented for uni and zuf; ran3 is undocumented.  Any fix
+changes the sequences on one of the two platforms.  Related limits
+(documented): uni gives one sequence for all seeds >= 16383, uni32 for
+all seeds >= 2^31 - 1 and the same sequence for seeds 2k-1 and 2k, zuf
+the same sequence for seeds differing by a multiple of 31329.
+
 * Seeding quality.  The congruences used for seeding give poor initial
 vectors for some seeds.  TestU01 SmallCrush on the interleaved streams
 of seeds 1..64 (2026-12) fails for taus, taus2, taus113, knuthran2,
