@@ -22,15 +22,24 @@ for many functions which modify the state.  (Applies to both qrng and rng)
 Takuji Nishimura, ACM Transactions on Modeling and Computer
 Simulation, Volumen 10, No 4, October 2000, p 348--357
 
-* Need to run tests over the space of seeds, in addition to serial
-tests (DIEHARD) for the default seed.  The congruences used for
-seeding will give poor initial vectors for some seed values, e.g. 2^n.
-Improve the seeding procedure by using a high-quality generator
-(e.g. hash functions, md5 or sha) to generate the initial vectors.
-Even if this is moderately expensive it is worthwhile since the
-seeding is usually a one-off cost at program initialization, and the
-results of all subsequent calls to the generator depend on it.  The
-GSFR4 generator is particularly likely to benefit from this procedure.
+* Seeding quality.  The congruences used for seeding give poor initial
+vectors for some seeds.  TestU01 SmallCrush on the interleaved streams
+of seeds 1..64 (2026-12) fails for taus, taus2, taus113, knuthran2,
+fishman2x, uni32, ran3 and the random*-bsd/libc5 generators, although
+each stream on its own passes (documented for taus/taus2).  A better
+seeding procedure (e.g. SplitMix64, as for xoshiro256pp) would change
+the streams of every seed, so it needs new generator types or an
+explicit decision to break reproducibility.
+
+* A jump/skip-ahead interface for parallel streams (xoshiro256pp has
+jump functions, ranluxpp skips by powers of its multiplier).
+gsl_rng_type is a public struct, so this needs a separate mechanism.
+
+* Uniform doubles with 53 random bits for the generators with 32-bit
+output (two draws), as a new function, so no existing stream changes.
+
+* Portable (text) serialisation of the generator state, in addition to
+gsl_rng_fwrite/fread.
 
 * Add SWNS generator Phys.Rev.E 50 (2) p. 1607-1615 (1994), Phys.Rev.E
 60 (6), p.7626-7628 (1999)
@@ -56,12 +65,9 @@ float/dbl (original has checks for DBL_MANT_DIG ..)
 * mention more clearly why not all Cokus used (or recheck MT pages for
 improvements)
 
-* run the DIEHARD tests on all the generators, especially the ones we
-are listing as "Simulation Quality" -- some of those are a bit old and
-might fail one or two diehard tests.
-
-* Add  NAG,       missing, gave up! 
-       CDC 48-bit missing 
+* Run TestU01 Crush/BigCrush on the "Simulation Quality" generators.
+SmallCrush (2026-12) passes for all of them, with the generator's own
+bits as input (24 bits for ranlux/ranlxs, 30-32 for the others).
 
 * Check out the bug fix to mrand48 that was made in glibc2, pr757
 
@@ -86,6 +92,12 @@ might fail one or two diehard tests.
 
 ----------------------------------------------------------------------
 DONE
+
+x. Seeds are reduced to each generator's range before the zero seed is
+replaced by the default (2026-12), so no seed gives a constant,
+out-of-range or crashing sequence; edge-seed tests in test.c.
+
+x. Modern generators: ranluxpp (RANLUX++) and xoshiro256pp (2026-12).
 
 x1. Improve the seeding for routines that use the LCG seed generator.
 It can only generate 130,000 different initial states. We should

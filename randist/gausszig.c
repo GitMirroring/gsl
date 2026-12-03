@@ -190,8 +190,13 @@ gsl_ran_gaussian_ziggurat (const gsl_rng * r, const double sigma)
         }
       else
         {
+          /* generators with fewer than 24 bits (e.g. uni, slatec): a
+             single draw from 2^24 values exceeds their range, so j is
+             built from three draws of 8 bits */
           i = gsl_rng_uniform_int (r, 256); /*  choose the step */
-          j = gsl_rng_uniform_int (r, 16777216);  /* sample from 2^24 */
+          j = gsl_rng_uniform_int (r, 256);  /* sample from 2^24 */
+          j = (j << 8) | gsl_rng_uniform_int (r, 256);
+          j = (j << 8) | gsl_rng_uniform_int (r, 256);
         }
 
       sign = (i & 0x80) ? +1 : -1;

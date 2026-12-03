@@ -255,7 +255,7 @@ ranlxs0_set (void *vstate, unsigned long int s)
   ranlxs_set_lux (vstate, s, 109);
 }
 
-void
+static void
 ranlxs1_set (void *vstate, unsigned long int s)
 {
   ranlxs_set_lux (vstate, s, 202);

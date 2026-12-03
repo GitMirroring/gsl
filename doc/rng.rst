@@ -668,6 +668,16 @@ randomness.
    such as :data:`gsl_rng_mt19937` or :data:`gsl_rng_ranlxd2`, or seeds which
    are themselves taken from another random number generator.
 
+.. var:: gsl_rng_type * gsl_rng_taus113
+
+   This is a maximally equidistributed combined Tausworthe generator by
+   L'Ecuyer with four components, period approximately :math:`2^{113}`
+   and 4 words of state.  It is seeded in the same way as
+   :data:`gsl_rng_taus2` (with a linear congruential generator, ensuring
+   the minimum number of significant bits of each component), and the
+   same remark about streams from small consecutive seeds applies.  For
+   more information see the second paper by L'Ecuyer cited above.
+
 .. index:: Four-tap Generalized Feedback Shift Register
 
 .. var:: gsl_rng_type * gsl_rng_gfsr4
@@ -1136,31 +1146,100 @@ significant bits.
 Performance
 ===========
 
-.. I made the original plot like this
-.. ./benchmark > tmp; cat tmp | perl -n -e '($n,$s) = split(" ",$_); printf("%17s ",$n); print "-" x ($s/1e5), "\n";'
+The following table compares the generators recommended for simulation
+by properties which do not depend on the machine: the period, the number
+of random bits in each value of :func:`gsl_rng_get` and
+:func:`gsl_rng_uniform`, and the property on which their quality rests
+(for the RANLUX generators, the luxury level :math:`p`, the number of
+recurrence steps per 24 numbers delivered; a larger :math:`p` gives
+stronger decorrelation).  The speed is given only as a class: the
+*fast* generators take at most about twice as long per number as
+:code:`mt19937`, the *slow* ones (the RANLUX family) roughly 5 to 40
+times as long, as measured on x86-64.  Absolute times, and the ratios
+within each class, depend on the processor, the compiler and its
+options, so they are best measured on the machine in question with the
+example program below.
 
-.. The large number of generators based on single linear congruences are
-.. represented by the :code:`random` generator below.  These generators are
-.. fast but have the lowest statistical quality.
+.. list-table::
+   :header-rows: 1
 
-The following table shows the relative performance of a selection the
-available random number generators.  The fastest simulation quality
-generators are :code:`taus`, :code:`gfsr4` and :code:`mt19937`.  The
-generators which offer the best mathematically-proven quality are those
-based on the RANLUX algorithm::
+   * - Generator
+     - Period
+     - Bits (get / uniform)
+     - Quality
+     - Speed
+   * - :code:`gfsr4`
+     - :math:`2^{9689}-1`
+     - 32 / 32
+     - four-tap shift register
+     - fast
+   * - :code:`mt19937`
+     - :math:`2^{19937}-1`
+     - 32 / 32
+     - equidistributed in 623 dimensions
+     - fast
+   * - :code:`taus2`
+     - :math:`2^{88}`
+     - 32 / 32
+     - maximally equidistributed
+     - fast
+   * - :code:`taus113`
+     - :math:`2^{113}`
+     - 32 / 32
+     - maximally equidistributed
+     - fast
+   * - :code:`xoshiro256pp`
+     - :math:`2^{256}-1`
+     - 32 / 53
+     - passes BigCrush (according to its authors)
+     - fast
+   * - :code:`mrg`
+     - :math:`\approx 10^{46}`
+     - 31 / 31
+     - multiple recursive (L'Ecuyer et al.)
+     - fast
+   * - :code:`cmrg`
+     - :math:`\approx 10^{56}`
+     - 31 / 31
+     - combined multiple recursive (L'Ecuyer)
+     - fast
+   * - :code:`ranlxs0`, :code:`ranlxs1`, :code:`ranlxs2`
+     - :math:`\approx 10^{171}`
+     - 24 / 24
+     - RANLUX, :math:`p` = 218, 404, 794
+     - slow
+   * - :code:`ranlxd1`, :code:`ranlxd2`
+     - :math:`\approx 10^{171}`
+     - 32 / 48
+     - RANLUX, :math:`p` = 404, 794
+     - slow
+   * - :code:`ranlux`, :code:`ranlux389`
+     - :math:`\approx 10^{171}`
+     - 24 / 24
+     - RANLUX, :math:`p` = 223, 389
+     - slow
+   * - :code:`ranluxpp`
+     - :math:`\approx 10^{171}`
+     - 32 / 48
+     - RANLUX, :math:`p` = 2048
+     - slow
 
-  1754 k ints/sec,    870 k doubles/sec, taus
-  1613 k ints/sec,    855 k doubles/sec, gfsr4
-  1370 k ints/sec,    769 k doubles/sec, mt19937
-   565 k ints/sec,    571 k doubles/sec, ranlxs0
-   400 k ints/sec,    405 k doubles/sec, ranlxs1
-   490 k ints/sec,    389 k doubles/sec, mrg
-   407 k ints/sec,    297 k doubles/sec, ranlux
-   243 k ints/sec,    254 k doubles/sec, ranlxd1
-   251 k ints/sec,    253 k doubles/sec, ranlxs2
-   238 k ints/sec,    215 k doubles/sec, cmrg
-   247 k ints/sec,    198 k doubles/sec, ranlux389
-   141 k ints/sec,    140 k doubles/sec, ranlxd2
+The fast generators differ in state size: :code:`gfsr4` uses 16384 words
+and :code:`mt19937` 624 words, while :code:`taus2`, :code:`taus113` and
+:code:`xoshiro256pp` use 3 to 8 words.  Among the RANLUX generators the
+cost grows with the luxury level; :code:`ranluxpp`, which advances 2048
+steps with one multiplication, was 2 to 4 times faster than
+:code:`ranlxd2` in our measurements, at a much higher luxury level.
+
+The following program measures the time per number of these generators
+on the machine where it is run, and the time per double relative to
+:code:`mt19937`.  On processors which change their clock frequency or
+have cores of different speeds, the times vary between runs; repeat the
+measurement, or run the program on a fixed core (e.g. with
+:code:`taskset` on Linux), to obtain stable results.
+
+.. include:: examples/rngbench.c
+   :code:
 
 Examples
 ========

@@ -147,6 +147,10 @@ double test_gaussian_ratio_method (void);
 double test_gaussian_ratio_method_pdf (double x);
 double test_gaussian_ziggurat (void);
 double test_gaussian_ziggurat_pdf (double x);
+double test_gaussian_ziggurat_uni (void);
+double test_gaussian_ziggurat_uni_pdf (double x);
+double test_gaussian_ziggurat_slatec (void);
+double test_gaussian_ziggurat_slatec_pdf (double x);
 double test_gaussian_tail (void);
 double test_gaussian_tail_pdf (double x);
 double test_gaussian_tail1 (void);
@@ -268,6 +272,7 @@ double test_weibull1 (void);
 double test_weibull1_pdf (double x);
 
 gsl_rng *r_global;
+gsl_rng *r_short;        /* generator with fewer than 24 bits */
 
 static gsl_ran_discrete_t *g1 = NULL;
 static gsl_ran_discrete_t *g2 = NULL;
@@ -345,6 +350,15 @@ main (void)
   testPDF (FUNC2 (gaussian));
   testPDF (FUNC2 (gaussian_ratio_method));
   testPDF (FUNC2 (gaussian_ziggurat));
+
+  /* the ziggurat with generators of fewer than 24 bits called the error
+     handler on every draw (bug-gsl 2021) */
+  r_short = gsl_rng_alloc (gsl_rng_uni);
+  testPDF (FUNC2 (gaussian_ziggurat_uni));
+  gsl_rng_free (r_short);
+  r_short = gsl_rng_alloc (gsl_rng_slatec);
+  testPDF (FUNC2 (gaussian_ziggurat_slatec));
+  gsl_rng_free (r_short);
   testPDF (FUNC2 (ugaussian));
   testPDF (FUNC2 (ugaussian_ratio_method));
   testPDF (FUNC2 (gaussian_tail));
@@ -1647,6 +1661,30 @@ test_gaussian_ziggurat (void)
 
 double
 test_gaussian_ziggurat_pdf (double x)
+{
+  return gsl_ran_gaussian_pdf (x, 3.12);
+}
+
+double
+test_gaussian_ziggurat_uni (void)
+{
+  return gsl_ran_gaussian_ziggurat (r_short, 3.12);
+}
+
+double
+test_gaussian_ziggurat_uni_pdf (double x)
+{
+  return gsl_ran_gaussian_pdf (x, 3.12);
+}
+
+double
+test_gaussian_ziggurat_slatec (void)
+{
+  return gsl_ran_gaussian_ziggurat (r_short, 3.12);
+}
+
+double
+test_gaussian_ziggurat_slatec_pdf (double x)
 {
   return gsl_ran_gaussian_pdf (x, 3.12);
 }
