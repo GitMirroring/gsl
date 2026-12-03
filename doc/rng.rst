@@ -413,6 +413,27 @@ randomness.
    values. They are still available through the alternative generators
    :data:`gsl_rng_mt19937_1999` and :data:`gsl_rng_mt19937_1998`.
 
+.. index:: xoshiro256++ random number generator
+
+.. var:: gsl_rng_type * gsl_rng_xoshiro256pp
+
+   This is the xoshiro256++ generator of David Blackman and Sebastiano
+   Vigna, a scrambled linear generator with a state of four 64-bit words
+   and period :math:`2^{256} - 1`.  It is fast, uses little memory and,
+   according to its authors, passes the TestU01 BigCrush battery.  The seed initializes a SplitMix64
+   generator whose first four outputs form the state, as recommended by
+   the authors.  The generator produces 64-bit numbers:
+   :func:`gsl_rng_get` returns their upper 32 bits, and
+   :func:`gsl_rng_uniform` uses their upper 53 bits, so that the doubles
+   it returns have full double precision resolution.  The implementation
+   does not require a 64-bit integer type.
+
+   For more information see,
+
+   * David Blackman and Sebastiano Vigna, "Scrambled Linear Pseudorandom
+     Number Generators", ACM Transactions on Mathematical Software, 47, 4
+     (2021), 1--32
+
 .. index:: RANLXS random number generator
 
 .. var:: gsl_rng_type * gsl_rng_ranlxs0
@@ -444,6 +465,32 @@ randomness.
    These generators produce double precision output (48 bits) from the
    RANLXS generator.  The library provides two luxury levels
    :code:`ranlxd1` and :code:`ranlxd2`, in increasing order of strength.
+
+.. index:: RANLUX++ random number generator
+
+.. var:: gsl_rng_type * gsl_rng_ranluxpp
+
+   This is the RANLUX++ generator of Alexei Sibidanov, in the portable
+   form of Jonas Hahnfeld and Lorenzo Moneta used in CERN ROOT.  It
+   computes the RANLUX sequence (base :math:`2^{24}`, lags 24 and 10)
+   through the equivalent linear congruential generator with modulus
+   :math:`m = 2^{576} - 2^{240} + 1`, which makes it possible to skip
+   2048 RANLUX steps at once, a luxury level beyond that of
+   :code:`ranlxd2`, at a much lower cost.  Each step yields 12 numbers of
+   48 bits: :func:`gsl_rng_uniform` returns these numbers times
+   :math:`2^{-48}`, the same numbers as ROOT's :code:`RanluxppEngine`, and
+   :func:`gsl_rng_get` returns their upper 32 bits.  The seed :math:`s`
+   starts the sequence :math:`2^{96} s` steps (of 12 numbers each) from
+   its origin, so the streams of different seeds do not overlap within
+   :math:`2^{96}` steps.  The default seed is 314159265, as in ROOT.
+
+   For more information see,
+
+   * A. Sibidanov, "A revision of the subtract-with-borrow random number
+     generators", Computer Physics Communications, 221 (2017), 299--303
+
+   * J. Hahnfeld and L. Moneta, "A Portable Implementation of RANLUX++",
+     EPJ Web of Conferences, 251 (2021), 03008
 
 .. index:: RANLUX random number generator
 

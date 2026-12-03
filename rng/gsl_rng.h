@@ -104,6 +104,7 @@ GSL_VAR const gsl_rng_type *gsl_rng_randu;
 GSL_VAR const gsl_rng_type *gsl_rng_ranf;
 GSL_VAR const gsl_rng_type *gsl_rng_ranlux;
 GSL_VAR const gsl_rng_type *gsl_rng_ranlux389;
+GSL_VAR const gsl_rng_type *gsl_rng_ranluxpp;
 GSL_VAR const gsl_rng_type *gsl_rng_ranlxd1;
 GSL_VAR const gsl_rng_type *gsl_rng_ranlxd2;
 GSL_VAR const gsl_rng_type *gsl_rng_ranlxs0;
@@ -120,6 +121,7 @@ GSL_VAR const gsl_rng_type *gsl_rng_uni;
 GSL_VAR const gsl_rng_type *gsl_rng_uni32;
 GSL_VAR const gsl_rng_type *gsl_rng_vax;
 GSL_VAR const gsl_rng_type *gsl_rng_waterman14;
+GSL_VAR const gsl_rng_type *gsl_rng_xoshiro256pp;
 GSL_VAR const gsl_rng_type *gsl_rng_zuf;
 
 const gsl_rng_type ** gsl_rng_types_setup(void);

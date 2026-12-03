@@ -40,6 +40,9 @@ int rng_sum_test (gsl_rng * r, double *sigma);
 int rng_bin_test (gsl_rng * r, double *sigma);
 void rng_seed_test (const gsl_rng_type * T);
 void rng_edge_seed_test (const gsl_rng_type * T);
+void rng_ranluxpp_swb_test (unsigned long int seed);
+void rng_double_test (const gsl_rng_type * T, unsigned long int seed,
+                      unsigned int n, double scale, double result);
 void rng_seed_reduce_test (const gsl_rng_type * T, unsigned long int s1,
                            unsigned long int s2);
 
@@ -117,6 +120,25 @@ main (void)
 
   rng_test (gsl_rng_ranlux, 314159265, 10000, 12077992);
   rng_test (gsl_rng_ranlux389, 314159265, 10000, 165942);
+
+  /* RANLUX++: the 10000th number for seed 314159265 (the default) is
+     176636690327553 * 2^-48 in CERN ROOT (RanluxppEngine::Rndm); get
+     returns its upper 32 bits */
+
+  rng_test (gsl_rng_ranluxpp, 314159265, 10000, 2695261998UL);
+  rng_test (gsl_rng_ranluxpp, 0, 10000, 2695261998UL);
+  rng_double_test (gsl_rng_ranluxpp, 314159265, 10000, 281474976710656.0,
+                   176636690327553.0);
+  rng_ranluxpp_swb_test (1);
+  rng_ranluxpp_swb_test (314159265);
+
+  /* xoshiro256++: values from the reference implementation
+     (xoshiro256plusplus.c seeded with splitmix64.c) */
+
+  rng_test (gsl_rng_xoshiro256pp, 1, 10000, 3325891211UL);
+  rng_test (gsl_rng_xoshiro256pp, 0, 10000, 1637742775UL);
+  rng_double_test (gsl_rng_xoshiro256pp, 1, 10000, 9007199254740992.0,
+                   6974899406336381.0);
 
   rng_test (gsl_rng_ranlxs0, 1, 10000, 11904320);
   /* 0.709552764892578125 * ldexp(1.0,24) */
@@ -803,4 +825,94 @@ rng_seed_reduce_test (const gsl_rng_type * T, unsigned long int s1,
 
   gsl_rng_free (r1);
   gsl_rng_free (r2);
+}
+
+/* Check that the n-th value of gsl_rng_uniform times scale is result */
+
+void
+rng_double_test (const gsl_rng_type * T, unsigned long int seed,
+                 unsigned int n, double scale, double result)
+{
+  gsl_rng *r = gsl_rng_alloc (T);
+  unsigned int i;
+  double u = 0.0;
+
+  gsl_rng_set (r, seed);
+
+  for (i = 0; i < n; i++)
+    u = gsl_rng_uniform (r);
+
+  gsl_test (u * scale != result,
+            "%s, uniform * %g after %u steps (%.0f observed vs %.0f expected)",
+            gsl_rng_name (r), scale, n, u * scale, result);
+
+  gsl_rng_free (r);
+}
+
+/* RANLUX++ against the definition of RANLUX: each block of 24 numbers of
+   24 bits (12 outputs of 48 bits, the earlier number in the low bits)
+   must follow from the previous block by 2048 steps of the
+   subtract-with-borrow recurrence x_n = x_{n-10} - x_{n-24} - c (mod 2^24)
+   (Marsaglia and Zaman 1991, Luscher 1994).  The carry bit is not
+   visible in the output, so both values are tried. */
+
+void
+rng_ranluxpp_swb_test (unsigned long int seed)
+{
+  gsl_rng *r = gsl_rng_alloc (gsl_rng_ranluxpp);
+  long int prev[24], next[24], x[24 + 2048];
+  int block, i, c0, status = 0;
+
+  gsl_rng_set (r, seed);
+
+  for (block = 0; block < 6; block++)
+    {
+      for (i = 0; i < 12; i++)
+        {
+          double v = gsl_rng_uniform (r) * 281474976710656.0;    /* 48 bits */
+          double hi = floor (v / 16777216.0);
+
+          next[2 * i] = (long int) (v - hi * 16777216.0);
+          next[2 * i + 1] = (long int) hi;
+        }
+
+      if (block > 0)
+        {
+          int match = 0;
+
+          for (c0 = 0; c0 <= 1 && !match; c0++)
+            {
+              int k, c = c0;
+
+              for (k = 0; k < 24; k++)
+                x[k] = prev[k];
+
+              for (k = 24; k < 24 + 2048; k++)
+                {
+                  long int d = x[k - 10] - x[k - 24] - c;
+
+                  c = (d < 0);
+                  x[k] = d + (c ? 16777216L : 0);
+                }
+
+              match = 1;
+              for (k = 0; k < 24; k++)
+                {
+                  if (x[2048 + k] != next[k])
+                    match = 0;
+                }
+            }
+
+          if (!match)
+            status = 1;
+        }
+
+      for (i = 0; i < 24; i++)
+        prev[i] = next[i];
+    }
+
+  gsl_test (status, "ranluxpp, blocks follow by 2048 RANLUX steps, seed %lu",
+            seed);
+
+  gsl_rng_free (r);
 }

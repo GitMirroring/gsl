@@ -1,5 +1,10 @@
 * What is new in gsl-2.10:
 
+** rng module updates:
+   - add RANLUX++ generator
+   - add xoshiro256++ generator
+   - bug fixes
+
 ** improve siman module
 
 ** bug fix #52322 (reported by asulaiman4@bloomberg.net)

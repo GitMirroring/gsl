@@ -77,6 +77,7 @@ gsl_rng_types_setup (void)
   ADD(gsl_rng_ranf);
   ADD(gsl_rng_ranlux);
   ADD(gsl_rng_ranlux389);
+  ADD(gsl_rng_ranluxpp);
   ADD(gsl_rng_ranlxd1);
   ADD(gsl_rng_ranlxd2);
   ADD(gsl_rng_ranlxs0);
@@ -93,6 +94,7 @@ gsl_rng_types_setup (void)
   ADD(gsl_rng_uni32);
   ADD(gsl_rng_vax);
   ADD(gsl_rng_waterman14);
+  ADD(gsl_rng_xoshiro256pp);
   ADD(gsl_rng_zuf);
   ADD(0);
 
