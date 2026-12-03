@@ -210,14 +210,12 @@ ranlxs_set_lux (void *vstate, unsigned long int s, unsigned int luxury)
   int ibit, jbit, i, k, m, xbit[31];
   double x, y;
 
-  long int seed;
+  /* Allowed seeds for ranlxs are 0 .. 2^31-1; reduce before replacing 0
+     by the default, since a zero seed gives an all-zero state */
+  i = s & 0x7FFFFFFFUL;
 
-  if (s == 0)
-    s = 1;                      /* default seed is 1 */
-
-  seed = s;
-
-  i = seed & 0x7FFFFFFFUL;  /* Allowed seeds for ranlxs are 0 .. 2^31-1 */
+  if (i == 0)
+    i = 1;                      /* default seed is 1 */
 
   for (k = 0; k < 31; ++k)
     {

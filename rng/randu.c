@@ -75,6 +75,9 @@ randu_set (void *vstate, unsigned long int s)
 {
   randu_state_t *state = (randu_state_t *) vstate;
 
+  /* the generator works modulo 2^31, so reduce first; 0 is a fixed point */
+  s &= 0x7fffffffUL;
+
   if (s == 0)
     s = 1;      /* default seed is 1 */
 

@@ -87,6 +87,11 @@ ran_set (void *vstate, unsigned long int s)
 
   state->x = s & m;
 
+  /* s & m can still be 0 or m (e.g. for s = 2^31 or 2^32 - 1), which
+     are fixed points of the generator */
+  if (state->x % m == 0)
+    state->x = 1;
+
   return;
 }
 

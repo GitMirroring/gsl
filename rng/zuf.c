@@ -51,7 +51,10 @@ zuf_get (void *vstate)
   const int m = (n - 273 + 607) % 607;
   unsigned long int t = state->u[n] + state->u[m];
 
-  while (t > zuf_randmax)
+  /* reduce modulo 2^24 (the original adds floats in [0,1) and subtracts
+     1 when the sum is >= 1); with ">" the value 2^24 was returned,
+     above the maximum, and gsl_rng_uniform returned 1.0 */
+  while (t >= zuf_randmax)
     t -= zuf_randmax;
 
   state->u[n] = t;

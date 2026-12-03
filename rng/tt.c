@@ -112,6 +112,10 @@ tt_set (void *vstate, unsigned long int s)
     0xa6b7aadbUL}};
 
 
+  /* the seed is used modulo 2^32; a multiple of 2^32 would give an
+     all-zero state, so it gets the default seed like 0 */
+  s &= 0xffffffffUL;
+
   if (s == 0)   /* default seed is given explicitly in the original code */
     {
       *state = init_state;

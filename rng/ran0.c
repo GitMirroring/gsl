@@ -77,13 +77,17 @@ ran0_set (void *vstate, unsigned long int s)
 {
   ran0_state_t *state = (ran0_state_t *) vstate;
 
-  if (s == mask)
+  /* ran0_get needs 0 < x < m (0 is a fixed point, and Schrage's method
+     overflows for large x), so reduce modulo m first */
+  unsigned long int x = (s ^ mask) % m;
+
+  if (x == 0)
     {
-      GSL_ERROR_VOID ("ran0 should not use seed == mask", 
-                                GSL_EINVAL);
+      GSL_ERROR_VOID ("ran0 seed invalid: (seed ^ mask) mod m is zero",
+                      GSL_EINVAL);
     }
 
-  state->x = s ^ mask;
+  state->x = x;
 
   return;
 }

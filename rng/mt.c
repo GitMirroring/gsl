@@ -191,10 +191,13 @@ mt_1998_set (void *vstate, unsigned long int s)
   mt_state_t *state = (mt_state_t *) vstate;
   int i;
 
+  /* reduce first: a multiple of 2^32 would give an all-zero state */
+  s &= 0xffffffffUL;
+
   if (s == 0)
     s = 4357;   /* the default seed is 4357 */
 
-  state->mt[0] = s & 0xffffffffUL;
+  state->mt[0] = s;
 
 #define LCG1998(n) ((69069 * n) & 0xffffffffUL)
 

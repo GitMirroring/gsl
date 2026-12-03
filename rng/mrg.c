@@ -109,6 +109,10 @@ mrg_set (void *vstate, unsigned long int s)
 
   mrg_state_t *state = (mrg_state_t *) vstate;
 
+  /* the seeding LCG works modulo 2^32: reduce first, so that a seed
+     that is a multiple of 2^32 does not give an all-zero state */
+  s &= 0xffffffffUL;
+
   if (s == 0)
     s = 1;      /* default seed is 1 */
 

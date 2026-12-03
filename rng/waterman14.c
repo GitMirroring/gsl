@@ -71,10 +71,13 @@ ran_set (void *vstate, unsigned long int s)
 {
   ran_state_t *state = (ran_state_t *) vstate;
 
+  /* the generator works modulo 2^32, so reduce first; 0 is a fixed point */
+  s &= MM;
+
   if (s == 0)
     s = 1;                      /* default seed is 1 */
 
-  state->x = s & MM;
+  state->x = s;
 
   return;
 }

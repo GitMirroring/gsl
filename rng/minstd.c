@@ -89,6 +89,10 @@ minstd_set (void *vstate, unsigned long int s)
 {
   minstd_state_t *state = (minstd_state_t *) vstate;
 
+  /* minstd_get needs 0 < x < m (0 is a fixed point, and Schrage's
+     method overflows for large x), so reduce the seed modulo m first */
+  s %= m;
+
   if (s == 0)
     s = 1;      /* default seed is 1 */
 

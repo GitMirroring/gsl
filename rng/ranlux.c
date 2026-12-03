@@ -153,6 +153,11 @@ ranlux_set_lux (void *vstate, unsigned long int s, unsigned int luxury)
 
   long int seed;
 
+  /* The seeding generator below works modulo 2147483563 and needs
+     0 < seed < 2147483563 (0 is a fixed point, and the arithmetic
+     overflows for large seeds), so reduce the seed first */
+  s %= 2147483563UL;
+
   if (s == 0)
     s = 314159265;      /* default seed is 314159265 */
 

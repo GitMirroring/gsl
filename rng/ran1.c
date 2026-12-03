@@ -90,6 +90,10 @@ ran1_set (void *vstate, unsigned long int s)
   ran1_state_t *state = (ran1_state_t *) vstate;
   int i;
 
+  /* the generator needs 0 < s < m (0 is a fixed point, and Schrage's
+     method overflows for large s), so reduce the seed modulo m first */
+  s %= m;
+
   if (s == 0)
     s = 1;      /* default seed is 1 */
 

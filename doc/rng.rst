@@ -120,9 +120,14 @@ Random number generator initialization
    When using multiple seeds with the same generator, choose seed values
    greater than zero to avoid collisions with the default setting.  
 
-   Note that the most generators only accept 32-bit seeds, with higher
-   values being reduced modulo :math:`2^{32}`.
-   For generators with smaller ranges the maximum seed value will typically be lower.
+   Each generator reduces the seed to the range accepted by its seeding
+   procedure, typically modulo :math:`2^{32}` or modulo the modulus
+   :math:`m` of the generator, so that only that many distinct streams are
+   available.  A nonzero seed which reduces to zero gives the same stream
+   as the seed zero.  Generators which use more than 32 bits of the seed
+   (for example those reducing it modulo :math:`m`) give different
+   streams for seeds above :math:`2^{32}` on platforms where
+   :code:`unsigned long int` is 64 bits wide.
 
 .. function:: void gsl_rng_free (gsl_rng * r)
 
@@ -608,6 +613,14 @@ randomness.
    The generator :data:`gsl_rng_taus2` should now be used in preference to
    :data:`gsl_rng_taus`.
 
+   The seeding procedure of both generators fills the state using a simple
+   linear congruential generator, so the streams obtained from small
+   consecutive seeds (:math:`1, 2, 3, \dots`) are correlated: interleaving
+   the streams of seeds 1 to 64 fails the TestU01 SmallCrush battery, while
+   each stream on its own passes.  For parallel streams use a generator
+   such as :data:`gsl_rng_mt19937` or :data:`gsl_rng_ranlxd2`, or seeds which
+   are themselves taken from another random number generator.
+
 .. index:: Four-tap Generalized Feedback Shift Register
 
 .. var:: gsl_rng_type * gsl_rng_gfsr4
@@ -904,7 +917,9 @@ significant bits.
    with :math:`a = 1664525` and 
    :math:`m = 2^{32}`.
    The seed specifies the initial value, 
-   :math:`x_1`.
+   :math:`x_1`.  The seed should be odd: an even seed gives a shorter
+   period, and a seed which is a nonzero multiple of :math:`2^{30}`
+   modulo :math:`2^{32}` gives a constant sequence.
 
 .. index:: RANDU random number generator
 
@@ -921,6 +936,9 @@ significant bits.
    generator was only 
    :math:`2^{29}`.
    It has become a textbook example of a poor generator.
+   The seed should be odd: an even seed gives a shorter period, and a
+   seed equal to :math:`2^{30}` modulo :math:`2^{31}` gives a constant
+   sequence.
 
 .. index:: RANMAR random number generator
 
@@ -1037,6 +1055,10 @@ significant bits.
    Waterman:
    :math:`a = 1566083941`,
    :math:`m = 2^{32}`.
+   For the generators with :math:`m = 2^{32}` the seed should be odd: an
+   even seed gives a shorter period, and a seed which is a nonzero
+   multiple of :math:`2^{30}` modulo :math:`2^{32}` gives a constant
+   sequence.
 
 .. var:: gsl_rng_type * gsl_rng_fishman2x
 

@@ -102,12 +102,23 @@ static void
 ran2_set (void *vstate, unsigned long int s)
 {
   ran2_state_t *state = (ran2_state_t *) vstate;
+  unsigned long int y;
   int i;
 
-  if (s == 0)
-    s = 1;      /* default seed is 1 */
+  /* the two generators need 0 < x < m1 and 0 < y < m2 (0 is a fixed
+     point, and Schrage's method overflows for large values), so reduce
+     the seed modulo m1 and m2 first */
+  y = s % m2;
 
-  state->y = s;
+  if (y == 0)
+    y = 1;      /* default seed is 1 */
+
+  s %= m1;
+
+  if (s == 0)
+    s = 1;
+
+  state->y = y;
 
   for (i = 0; i < 8; i++)
     {

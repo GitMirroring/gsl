@@ -20,6 +20,8 @@
 #include <config.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <string.h>
+#include <limits.h>
 #include <math.h>
 #include <gsl/gsl_rng.h>
 #include <gsl/gsl_test.h>
@@ -37,6 +39,9 @@ int rng_min_test (gsl_rng * r, unsigned long int *kmin, unsigned long int ran_mi
 int rng_sum_test (gsl_rng * r, double *sigma);
 int rng_bin_test (gsl_rng * r, double *sigma);
 void rng_seed_test (const gsl_rng_type * T);
+void rng_edge_seed_test (const gsl_rng_type * T);
+void rng_seed_reduce_test (const gsl_rng_type * T, unsigned long int s1,
+                           unsigned long int s2);
 
 #define N  10000
 #define N2 200000
@@ -203,6 +208,50 @@ main (void)
 
   for (r = rngs ; *r != 0; r++)
     generic_rng_test (*r);
+
+  /* seeds near the moduli and multiples of 2^31 and 2^32: these gave
+     out-of-range values, constant zero streams, hangs or crashes */
+
+  for (r = rngs ; *r != 0; r++)
+    rng_edge_seed_test (*r);
+
+  /* zuf returned 2^24, above its maximum (and gsl_rng_uniform returned
+     1.0), within the first 1000 values for this seed */
+
+  {
+    gsl_rng *z = gsl_rng_alloc (gsl_rng_zuf);
+    unsigned long int v, vmax = 0;
+    int i;
+
+    gsl_rng_set (z, 2610978007UL);
+
+    for (i = 0; i < 1000; i++)
+      {
+        v = gsl_rng_get (z);
+        if (v > vmax)
+          vmax = v;
+      }
+
+    gsl_test (vmax > gsl_rng_max (z), "zuf, maximum value %lu for seed 2610978007",
+              vmax);
+    gsl_rng_free (z);
+  }
+
+  /* documented seed reductions */
+
+  rng_seed_reduce_test (gsl_rng_minstd, 2147483647UL + 5, 5);
+  rng_seed_reduce_test (gsl_rng_ran1, 2147483647UL + 5, 5);
+  rng_seed_reduce_test (gsl_rng_ranlxs0, 2147483648UL + 5, 5);
+  rng_seed_reduce_test (gsl_rng_ranlxs0, 2147483648UL, 0);
+  rng_seed_reduce_test (gsl_rng_ranlux, 2147483563UL, 0);
+  rng_seed_reduce_test (gsl_rng_randu, 2147483648UL, 0);
+  rng_seed_reduce_test (gsl_rng_fishman20, 2147483648UL, 1);
+#if ULONG_MAX > 4294967295UL
+  rng_seed_reduce_test (gsl_rng_taus, 4294967296UL, 0);
+  rng_seed_reduce_test (gsl_rng_tt800, 4294967296UL, 0);
+  rng_seed_reduce_test (gsl_rng_mt19937_1998, 4294967296UL, 0);
+  rng_seed_reduce_test (gsl_rng_borosh13, 4294967296UL + 5, 5);
+#endif
 
 #ifdef TEST_SEEDS
   rng_seed_test (gsl_rng_mt19937);
@@ -672,4 +721,86 @@ rng_seed_test (const gsl_rng_type * T)
         gsl_test (status, "%s, sanity tests for seed = %#lx", name, seed);
     }
   }
+}
+
+/* Check that a generator gives values in [min, max] which are not all
+   equal, for seeds at the edges of the seed reductions */
+
+void
+rng_edge_seed_test (const gsl_rng_type * T)
+{
+  static const unsigned long int seeds[] = {
+    0, 1, 123459876UL, 2147483399UL, 2147483563UL, 2147483646UL,
+    2147483647UL, 2147483648UL, 2147483649UL, 4294967126UL, 4294967295UL
+#if ULONG_MAX > 4294967295UL
+    , 4294967296UL, 4294967297UL, 6442450944UL, 1099511627776UL,
+    0x123456789ABCUL, 9223372036854775808UL, 9223372036854775809UL,
+    ULONG_MAX
+#endif
+  };
+  gsl_rng *r = gsl_rng_alloc (T);
+  const char *name = gsl_rng_name (r);
+
+  /* multiplicative generators modulo 2^31 or 2^32: a seed whose low 30
+     bits are zero gives a constant sequence (as in the original
+     generators; the documentation asks for odd seeds) */
+  int mult2k = (strcmp (name, "randu") == 0 || strcmp (name, "borosh13") == 0
+                || strcmp (name, "waterman14") == 0
+                || strcmp (name, "transputer") == 0);
+  size_t k;
+
+  for (k = 0; k < sizeof (seeds) / sizeof (seeds[0]); k++)
+    {
+      unsigned long int s = seeds[k], first, v;
+      int i, in_range = 1, constant = 1;
+
+      if (strcmp (name, "ran0") == 0 && (s ^ 123459876UL) % 2147483647UL == 0)
+        continue;               /* invalid seed for ran0, error handler */
+
+      gsl_rng_set (r, s);
+      first = gsl_rng_get (r);
+      in_range = (first >= T->min && first <= T->max);
+
+      for (i = 0; i < 1000; i++)
+        {
+          v = gsl_rng_get (r);
+          if (v < T->min || v > T->max)
+            in_range = 0;
+          if (v != first)
+            constant = 0;
+        }
+
+      gsl_test (!in_range, "%s, values in range for seed = %lu", name, s);
+
+      if (!(mult2k && (s & 0x3fffffffUL) == 0))
+        gsl_test (constant, "%s, values not constant for seed = %lu", name, s);
+    }
+
+  gsl_rng_free (r);
+}
+
+/* Check that seeds s1 and s2 give the same stream */
+
+void
+rng_seed_reduce_test (const gsl_rng_type * T, unsigned long int s1,
+                      unsigned long int s2)
+{
+  gsl_rng *r1 = gsl_rng_alloc (T);
+  gsl_rng *r2 = gsl_rng_alloc (T);
+  int i, same = 1;
+
+  gsl_rng_set (r1, s1);
+  gsl_rng_set (r2, s2);
+
+  for (i = 0; i < 100; i++)
+    {
+      if (gsl_rng_get (r1) != gsl_rng_get (r2))
+        same = 0;
+    }
+
+  gsl_test (!same, "%s, seed %lu gives the same stream as seed %lu",
+            gsl_rng_name (r1), s1, s2);
+
+  gsl_rng_free (r1);
+  gsl_rng_free (r2);
 }
