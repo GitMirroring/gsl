@@ -41,10 +41,9 @@ if
 :math:`E_{i+1} \le E_i`.
 
 In other words, a step will occur if the new energy is lower.  If
-the new energy is higher, the transition can still occur, and its
-likelihood is proportional to the temperature :math:`T` and inversely
-proportional to the energy difference 
-:math:`E_{i+1} - E_i`.
+the new energy is higher, the transition can still occur, with a
+probability that decreases exponentially with the energy difference
+:math:`E_{i+1} - E_i` and increases with the temperature :math:`T`.
 
 .. index::
    single: cooling schedule
@@ -54,7 +53,8 @@ The temperature :math:`T` is initially set to a high value, and a random
 walk is carried out at that temperature.  Then the temperature is
 lowered very slightly according to a *cooling schedule*, for
 example: :math:`T \rightarrow T/\mu_T`
-where :math:`\mu_T` is slightly greater than 1. 
+where :math:`\mu_T` is slightly greater than 1.  The search stops at
+the first temperature below a given minimum :math:`T_{min}`.
 
 The slight probability of taking a step that gives higher energy is what
 allows simulated annealing to frequently get out of local minima.
@@ -97,6 +97,44 @@ Simulated Annealing functions
 
    and the output of the function :data:`print_position` itself.  If
    :data:`print_position` is null then no information is printed.
+
+   The error handler is called with :macro:`GSL_EINVAL`, and :data:`x0_p`
+   is left unchanged, if :data:`copyfunc` is given without
+   :data:`copy_constructor` and :data:`destructor`, if :data:`element_size`
+   is zero in the fixed-size mode, or if the cooling schedule would never
+   reach :data:`t_min` (see :type:`gsl_siman_params_t`).  The error
+   handler is called with :macro:`GSL_ENOMEM` if the configurations
+   cannot be allocated.
+
+.. function:: void gsl_siman_solve_many (const gsl_rng * r, void * x0_p, gsl_siman_Efunc_t Ef, gsl_siman_step_t take_step, gsl_siman_metric_t distance, gsl_siman_print_t print_position, size_t element_size, gsl_siman_params_t params)
+
+   This function is a variant of :func:`gsl_siman_solve` which tries
+   several points at each temperature.  At each temperature
+   :math:`n - 1` trial points are generated from the current point
+   :math:`x` with :data:`take_step`, where :math:`n` is
+   :data:`params.n_tries`.  The next point is chosen at random among
+   the trial points and :math:`x` itself, point :math:`i` with a
+   probability proportional to :math:`\exp(-E_i/kT)`.  The parameter
+   :data:`params.iters_fixed_T` is not used.  Only the fixed-size mode is
+   available: the configuration is a block of memory of size
+   :data:`element_size`.
+
+   On exit the best result found during the search is placed in
+   :data:`x0_p`.  If :data:`print_position` is not null, a log is printed
+   to :code:`stdout` with the columns::
+
+      #-iter  temperature  position  delta_pos  energy
+
+   where :code:`delta_pos` is the distance, computed by :data:`distance`,
+   between the current point and the starting point.  The function
+   :data:`distance` is used only for this output.
+
+   The error handler is called with :macro:`GSL_EINVAL`, and :data:`x0_p`
+   is left unchanged, if :data:`params.n_tries` is less than 1,
+   :data:`element_size` is zero, :data:`print_position` is given without
+   :data:`distance`, or the cooling schedule would never reach
+   :data:`t_min`.  The error handler is called with :macro:`GSL_ENOMEM`
+   if the trial points cannot be allocated.
 
 The simulated annealing routines require several user-specified
 functions to define the configuration space and energy function.  The
@@ -151,18 +189,27 @@ prototypes for these functions are given below.
 
 .. type:: gsl_siman_params_t
 
-   These are the parameters that control a run of :func:`gsl_siman_solve`.
+   These are the parameters that control a run of :func:`gsl_siman_solve`
+   and :func:`gsl_siman_solve_many`.
    This structure contains all the information needed to control the
    search, beyond the energy function, the step function and the initial
    guess.
 
    ========================================= ============================================================
-   :code:`int n_tries`                       The number of points to try for each step.
-   :code:`int iters_fixed_T`                 The number of iterations at each temperature.
+   :code:`int n_tries`                       The number of points to try at each temperature
+                                             (:func:`gsl_siman_solve_many` only).
+   :code:`int iters_fixed_T`                 The number of steps at each temperature
+                                             (:func:`gsl_siman_solve` only).
    :code:`double step_size`                  The maximum step size in the random walk.
    :code:`double k, t_initial, mu_t, t_min`  The parameters of the Boltzmann distribution and cooling
                                              schedule.
    ========================================= ============================================================
+
+   The temperature starts at :data:`t_initial` and is divided by
+   :data:`mu_t` after each temperature, until it is below :data:`t_min`.
+   Unless the run stops after the first temperature, :data:`mu_t` must be
+   greater than 1, :data:`t_min` must be positive and :data:`t_initial`
+   must be finite.
 
 Examples
 ========

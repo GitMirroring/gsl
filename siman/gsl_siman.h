@@ -49,10 +49,11 @@ typedef void (*gsl_siman_destroy_t) (void *xp);
    initial guess. */
 
 typedef struct {
-  int n_tries;          /* how many points to try for each step */
-  int iters_fixed_T;    /* how many iterations at each temperature? */
+  int n_tries;          /* points tried at each temperature (solve_many only) */
+  int iters_fixed_T;    /* steps at each temperature (solve only) */
   double step_size;     /* max step size in the random walk */
-  /* the following parameters are for the Boltzmann distribution */
+  /* the following parameters are for the Boltzmann distribution and the
+     cooling schedule T -> T/mu_t, which stops when T < t_min */
   double k, t_initial, mu_t, t_min;
 } gsl_siman_params_t;
 

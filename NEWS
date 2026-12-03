@@ -1,5 +1,7 @@
 * What is new in gsl-2.10:
 
+** improve siman module
+
 ** bug fix #52322 (reported by asulaiman4@bloomberg.net)
 
 ** overhaul of linalg module
