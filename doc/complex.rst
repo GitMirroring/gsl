@@ -108,7 +108,14 @@ The following C macros offer convenient ways to manipulate complex numbers.
        GSL_IMAG(y) = GSL_REAL(x);
 
    In other words, these macros can both read and write to the real and imaginary
-   parts of a complex variable.
+   parts of a complex variable. They can also read the parts of a complex value
+   which is not a variable, such as the result of a function::
+
+       double re = GSL_REAL(gsl_vector_complex_get(v, i));
+
+   With the native complex types this requires gcc or clang; with other
+   compilers, :data:`z` must be a variable when :file:`<complex.h>` is
+   included.
 
 .. macro:: GSL_SET_COMPLEX (zp, x, y)
 

@@ -106,17 +106,46 @@ typedef const long double *  gsl_const_complex_packed_long_double_ptr ;
 
 #  define GSL_COMPLEX_DEFINE(R, C) typedef R _Complex C ;
 
-#  define GSL_REAL(z)              (_Generic((z),                                      \
+/*
+ * GSL_REAL and GSL_IMAG are lvalues when z is one, and otherwise plain
+ * values, as with the struct, so that GSL_REAL (gsl_vector_complex_get
+ * (v, i)) works.  The gcc/clang operators __real__ and __imag__ do this
+ * for the complex types; the inner _Generic selections only keep the
+ * associations that are not selected valid for every type of z.  Other
+ * compilers (including those which define __GNUC__ but have not been
+ * checked) take the address of z, which must then be an lvalue.
+ */
+
+#  if defined(__clang__) || (defined(__GNUC__) && !defined(__INTEL_COMPILER) && \
+                             !defined(__NVCOMPILER) && !defined(__PGI))
+
+#    define GSL_COMPLEX_PART_(z, k, op)                                         \
+       _Generic((z),                                                         \
+         gsl_complex_long_double :                                           \
+           (_Generic((z), gsl_complex_long_double : (z),                     \
+                     default : (gsl_complex_long_double) {{0, 0}})).dat[k],  \
+         default :                                                           \
+           __extension__ op (_Generic((z), gsl_complex_long_double : 0.0,    \
+                                      default : (z))))
+
+#    define GSL_REAL(z)            GSL_COMPLEX_PART_(z, 0, __real__)
+#    define GSL_IMAG(z)            GSL_COMPLEX_PART_(z, 1, __imag__)
+
+#  else
+
+#    define GSL_REAL(z)            (_Generic((z),                                      \
                                      complex float           : ((float *) &(z)),       \
                                      complex double          : ((double *) &(z)),      \
                                      complex long double     : ((long double *) &(z)), \
                                      gsl_complex_long_double : ((long double *) &(z)))[0])
 
-#  define GSL_IMAG(z)              (_Generic((z),                                      \
+#    define GSL_IMAG(z)            (_Generic((z),                                      \
                                      complex float           : ((float *) &(z)),       \
                                      complex double          : ((double *) &(z)),      \
                                      complex long double     : ((long double *) &(z)), \
                                      gsl_complex_long_double : ((long double *) &(z)))[1])
+
+#  endif
 
 #  define GSL_COMPLEX_P(zp)        (&(zp))
 #  define GSL_COMPLEX_P_REAL(zp)   GSL_REAL(*(zp))

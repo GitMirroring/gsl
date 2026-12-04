@@ -99,6 +99,56 @@ test_byvalue (void)
   }
 }
 
+/* GSL_REAL and GSL_IMAG read a complex value that is not an lvalue, such
+   as a function result, and assign to an lvalue */
+static void
+test_parts (void)
+{
+  gsl_vector_complex *v = gsl_vector_complex_alloc (2);
+  gsl_vector_complex_float *vf = gsl_vector_complex_float_alloc (2);
+  gsl_vector_complex_long_double *vl = gsl_vector_complex_long_double_alloc (2);
+  gsl_complex z, *zp = &z;
+  gsl_complex_float zf;
+  gsl_complex_long_double zl;
+
+  GSL_REAL (z) = 1.5;
+  GSL_IMAG (z) = -2.5;
+  GSL_IMAG (*zp) += 1.0;
+  gsl_test (GSL_REAL (z) != 1.5 || GSL_IMAG (z) != -1.5,
+            "GSL_REAL, GSL_IMAG assign to gsl_complex");
+  gsl_vector_complex_set (v, 1, z);
+
+  GSL_REAL (zf) = 2.5f;
+  GSL_IMAG (zf) = -3.5f;
+  gsl_vector_complex_float_set (vf, 1, zf);
+
+  GSL_REAL (zl) = 4.5L;
+  GSL_IMAG (zl) = -5.5L;
+  gsl_vector_complex_long_double_set (vl, 1, zl);
+
+  gsl_test (GSL_REAL (gsl_vector_complex_get (v, 1)) != 1.5
+            || GSL_IMAG (gsl_vector_complex_get (v, 1)) != -1.5,
+            "GSL_REAL, GSL_IMAG of gsl_vector_complex_get");
+  gsl_test (GSL_REAL (gsl_vector_complex_float_get (vf, 1)) != 2.5f
+            || GSL_IMAG (gsl_vector_complex_float_get (vf, 1)) != -3.5f,
+            "GSL_REAL, GSL_IMAG of gsl_vector_complex_float_get");
+  gsl_test (GSL_REAL (gsl_vector_complex_long_double_get (vl, 1)) != 4.5L
+            || GSL_IMAG (gsl_vector_complex_long_double_get (vl, 1)) != -5.5L,
+            "GSL_REAL, GSL_IMAG of gsl_vector_complex_long_double_get");
+  gsl_test (GSL_REAL (gsl_complex_rect (6.0, -7.0)) != 6.0
+            || GSL_IMAG (gsl_complex_rect (6.0, -7.0)) != -7.0,
+            "GSL_REAL, GSL_IMAG of gsl_complex_rect");
+
+  gsl_test (sizeof (GSL_REAL (z)) != sizeof (double)
+            || sizeof (GSL_IMAG (zf)) != sizeof (float)
+            || sizeof (GSL_REAL (zl)) != sizeof (long double),
+            "GSL_REAL, GSL_IMAG have the real type of z");
+
+  gsl_vector_complex_free (v);
+  gsl_vector_complex_float_free (vf);
+  gsl_vector_complex_long_double_free (vl);
+}
+
 /* x == y, and both have the same sign if they are zero */
 static int
 same_signed (double x, double y)
@@ -132,6 +182,7 @@ main (void)
 {
   test_all();
   test_byvalue();
+  test_parts();
   test_arccosh_real_axis();
 
   exit (gsl_test_summary ());

@@ -1,5 +1,10 @@
 * What is new in gsl-2.10:
 
+** GSL_REAL and GSL_IMAG work again on complex values which are not
+   lvalues (e.g. GSL_REAL (gsl_vector_complex_get (v, i))) when
+   <complex.h> is included in C11 code; this broke in 2.7
+   (reported by T. Klausner)
+
 ** rng module updates:
    - add RANLUX++ generator
    - add xoshiro256++ generator
